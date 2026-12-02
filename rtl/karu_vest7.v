@@ -17,8 +17,8 @@ module karu_vest7 (
     output reg  [4:0]   flags
 );
     //  ---- the two 128-entry Spike tables ----
-    //  Case-ROM functions keep this Verilog-2001 portable across ASIC and FPGA
-    //  synthesis flows.
+    //  Case-ROM functions keep this Verilog-2001 portable across ASIC and
+    //  FPGA synthesis flows.
     function [6:0] rsq_lut; input [6:0] i;
         case (i)
               0: rsq_lut = 7'd52 ;    1: rsq_lut = 7'd51 ;    2: rsq_lut = 7'd50 ;    3: rsq_lut = 7'd48 ;
