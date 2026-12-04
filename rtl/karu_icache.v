@@ -119,7 +119,6 @@ module karu_icache #(
     //  Standard-map RAM spans 0x80000000..0xffffffff, matching karu_pma.vh
     //  and the DDR crossbar. Decode the incoming physical address in S_IDLE.
 
-    integer i;
     always @(posedge clk) begin
         if (rst) begin
             state <= S_IDLE; cvalid <= {LINES{1'b0}};

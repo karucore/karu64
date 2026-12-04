@@ -56,14 +56,11 @@ def main():
         for i,command in enumerate(commands):
             with (directory/f'{i}-tool.log').open('w') as log:
                 subprocess.run(command,cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,timeout=120,check=True)
-        # Two pre-existing varith scratch outputs are intentionally unused in
-        # this lane configuration. Do not waive undriven debug/control signals.
+        # No warning outside the policy above is accepted: an undriven signal
+        # anywhere in the manifest fails the row.
         diagnostics=(directory/'2-tool.log').read_text()
         warning_lines=[line for line in diagnostics.splitlines() if line.startswith('%Warning-')]
-        unexpected=[line for line in warning_lines if not
-                    (line.startswith('%Warning-UNDRIVEN: rtl/karu_varith.v:') and
-                     ("'grp_res'" in line or "'grp_acc'" in line))]
-        if unexpected:raise RuntimeError(name+': unexpected lint warnings: '+repr(unexpected))
+        if warning_lines:raise RuntimeError(name+': unexpected lint warnings: '+repr(warning_lines))
         text=source_file.read_text()
         top_source=re.search(r'\bmodule\s+'+top+r'\b.*?\bendmodule\b',text,re.S)
         if not top_source:raise RuntimeError(name+': missing preprocessed top')

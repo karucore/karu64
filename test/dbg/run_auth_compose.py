@@ -282,7 +282,7 @@ CORE_PORTS_END = "    output wire                     dmem_bready\n);"
 ISLAND_PORTS_END = "    input wire dn_dmem_bvalid, output wire dn_dmem_bready\n);"
 ISLAND_INST = ".ROM_HEX(ISLAND_ROM_HEX)) island (\n        .clk(clk),"
 CORE_INST = "karu64 #(.RESET_PC(RESET_PC),.EXT_TIME(EXT_TIME),.NONSECURE(NONSECURE)) core (\n        .clk(clk),"
-CORE_WIRES = "    wire core_rst, halt_req, resume_req, resume_authorized;\n"
+CORE_WIRES = "    wire core_rst, halt_req, resume_authorized;\n"
 SINGLE_BMC, SINGLE_INDUCT = 12, 6
 
 

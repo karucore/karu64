@@ -592,7 +592,8 @@ module karu_varith (
     localparam NWIN   = NLANES;
     wire [3:0] epc_w;          //  elements per 64-bit chunk
     assign epc_w = 4'd8 >> vsew_q;
-    wire [`KARU_VLEN-1:0] grp_res;
+    localparam LANEW = NLANES*64;                       //  lane-array output width / pass
+    wire [LANEW-1:0]      grp_res;                      //  this pass's lane outputs
     wire [NLANES-1:0]     lane_sat_arr;
     wire grp_sat;
     assign grp_sat = |lane_sat_arr;
@@ -603,15 +604,12 @@ module karu_varith (
     //  so VGRAN_C = CPR/2 (two passes at VLEN=256; a single pass when CPR==NLANES).
     //  Each pass
     //  the lanes window to chunks [gwin, gwin+NLANES); grp_res holds that pass's
-    //  LANEW bits, accumulated into grp_acc; the whole register is written on the
-    //  last pass via grp_full.
-    localparam LANEW = NLANES*64;                       //  lane-array output width / pass
+    //  LANEW bits, which S_GWB writes to the VRF as one granule.
     localparam GPW   = (VGRAN_C > 1) ? $clog2(VGRAN_C) : 1;
     reg  [GPW-1:0]        gpass;                        //  granule pass within a dest register
 `ifdef KARU_V_LANE_PIPE
     reg                   lane_warm;                    //  2-stage lane: S_RUN warm-up cycle
 `endif
-    reg  [`KARU_VLEN-1:0] grp_acc;                      //  prior passes' accumulated result
     // Only element-local lane operations may stop at vl. Fixed-group crypto,
     // whole-register moves and the geometry-changing engines keep their walks.
     // synthesis translate_off
@@ -637,25 +635,11 @@ module karu_varith (
     assign lane_walk = is_grp && !cz_q && !is_fp_q
                     && !(BS_MUL && (is_mul || is_mac || is_vsmul))
                     && !(BS_DIV && is_div);
-    reg  [`KARU_VLEN-1:0] grp_full;                     //  grp_acc + this pass's slice
-    //  WB stage: register the LANE OUTPUT (grp_res/grp_sat) before the
-    //  accumulate + grp_full + wdata_hot writeback, cutting the route-bound
-    //  lane->wdata_hot cone (the 16ns worst path). The accumulate/write then runs
-    //  off the REGISTERED grp_res_q in S_GWB, so grp_full feeds from grp_res_q.
-    reg  [`KARU_VLEN-1:0] grp_res_q;
+    //  WB stage: register the LANE OUTPUT (grp_res/grp_sat) before the granule
+    //  writeback, cutting the route-bound lane -> VRF write-data cone. S_GWB
+    //  then writes the REGISTERED grp_res_q, one VBUS_W granule per pass.
+    reg  [LANEW-1:0]      grp_res_q;
     reg                   grp_sat_q;
-    `define GRP_RES_EFF grp_res_q
-    //  GENERATE-static at VGRAN_C==1 (the byte-identical build): grp_full is just
-    //  grp_res, with NO live-gpass part-select in the hot writeback path. The
-    //  dynamic accumulate only exists when there really are >1 granule passes.
-    generate if (VGRAN_C > 1) begin : g_grpfull_dyn
-        always @* begin
-            grp_full = grp_acc;
-            grp_full[gpass*LANEW +: LANEW] = `GRP_RES_EFF[LANEW-1:0];
-        end
-    end else begin : g_grpfull_stat
-        always @* grp_full = `GRP_RES_EFF;              //  VGRAN_C==1: whole register, static
-    end endgenerate
 
     //  ---- per-lane FP datapath bus ----
     //  The lane carries karu_fpu + karu_vest7; the parent drives operands and
@@ -2711,8 +2695,8 @@ module karu_varith (
                         end
                     end else if (is_grp) begin
                         //  WB_STAGE: register the lane output this cycle; the
-                        //  accumulate + grp_full + writeback (the route-bound cone)
-                        //  runs next cycle in S_GWB off the registered grp_res_q.
+                        //  granule writeback (the route-bound cone) runs next
+                        //  cycle in S_GWB off the registered grp_res_q.
 `ifdef KARU_V_LANE_PIPE
                         //  The lane is 2-stage: spend one extra (warm) S_RUN cycle so
                         //  its stage-1 captures the operands (held -- gpass/r don't

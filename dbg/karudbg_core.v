@@ -114,7 +114,7 @@ module karudbg_core #(
     output wire [63:0] zkr_wdata_o
 `endif
 );
-    wire core_rst, halt_req, resume_req, resume_authorized;
+    wire core_rst, halt_req, resume_authorized;
 `ifdef KARU_DBG_AUTH
     wire debug_enable, debug_enable_next, lc_auth, authbusy;
     wire auth_dmi_valid, auth_dmi_write;
@@ -640,7 +640,7 @@ module karudbg_core #(
         .sba_req_size_o(sba_req_size),.sba_req_write_o(sba_req_write),
         .sba_resp_valid_i(sba_resp_valid),.sba_resp_ready_o(sba_resp_ready),
         .sba_resp_data_i(sba_resp_data),.sba_resp_error_i(sba_resp_error),
-        .halt_req_o(halt_req),.resume_req_o(resume_req),
+        .halt_req_o(halt_req),.resume_req_o(),
         .resume_authorized_o(resume_authorized),.ndmreset_o(ndmreset_o),
         .hart_halted_i(debug_mode_o),.hart_resume_ack_i(debug_resume_ack_o),
         .hart_unavailable_i(core_rst),.hart_reset_i(core_rst),
