@@ -101,11 +101,13 @@ module tb_auth_sba_revoke #(parameter ROM_HEX = "rom.hex",
     // (TAP, DTM and clock-domain crossing), as in dbg/karudbg_top.v. The DMI
     // signals the checks observe are then the transport's.
     reg hart_reset_i = 0;
-    reg tck = 0, tms = 1, tdi = 0, trst_n = 1;
+    reg tck = 0, tms = 1, tdi = 0;
     wire tdo, tdo_oe;
-    // The transport's TCK-side registers have an asynchronous reset (TRST or
-    // the power-on reset), which a simulator applies on an edge: the
-    // power-on reset is asserted 1 ns into the run, before any clock edge.
+    // The transport's TCK-side registers have one asynchronous reset, TRST,
+    // which the integration holds low during the power-on reset. A simulator
+    // applies it on an edge: the power-on reset is asserted 1 ns into the
+    // run, before any clock edge.
+    wire trst_n = !rst;
     initial begin rst = 0; #1 rst = 1; end
     wire dmi_reset_i, dmi_req_valid_i, dmi_resp_ready_i;
     wire [6:0] dmi_req_addr_i;

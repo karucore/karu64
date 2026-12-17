@@ -21,11 +21,6 @@ proc setup {mode} {
     set period 5.0; set tck_period 100.0
     set cuts {}; set delays {}; set clocks {}; set maxdelays {}; set skews {}
     set cells [dict create]
-    foreach n {0 1} {
-        if {$mode eq "missing_stage" && $n == 1} { continue }
-        set cell [format {tck_reset_release/release_q_reg[%d]} $n]
-        dict set cells $cell [expr {$mode eq "missing_async_reg" && $n == 1 ? "FALSE" : "TRUE"}]
-    }
     foreach name {req_sync1 clear_sync1 resp_sync1 ack_sync1} {
         dict set cells dtm/cdc/${name}_reg TRUE
     }
@@ -34,9 +29,9 @@ proc setup {mode} {
     }
     dict set cells dtm/last_data_reg_0 FALSE
     dict set cells dtm/error_reg_0 FALSE
-    set async_pins [list {tck_reset_release/release_q_reg[0]/CLR} \
-        {tck_reset_release/release_q_reg[1]/CLR} dtm/state_reg/CLR dtm/tap/tdo_reg/PRE]
-    if {$mode eq "missing_reset_pin"} { set async_pins [lreplace $async_pins 1 1] }
+    set async_pins [list dtm/tap/state_reg/CLR dtm/tap/tdo_reg/CLR \
+        dtm/active_reg/CLR dtm/cdc/clear_level_reg/PRE]
+    if {$mode eq "no_reset_pin"} { set async_pins {} }
 }
 proc get_cells {args} {
     global cells
@@ -95,13 +90,13 @@ proc check_scope {} {
             if {[lsort [list [option $cut -from] [option $cut -to]]] ne {clk tck}} { error "Unexpected hold cut" }
             incr hold_count
         } elseif {[lsearch -exact $cut -from] >= 0} {
-            if {[lsort [option $cut -from]] ne {rst trst_n} ||
+            if {[option $cut -from] ne {trst_n} ||
                 [lsort [option $cut -to]] ne [lsort $async_pins]} { error "Broad external reset cut" }
             incr async_count
         } else {
             foreach pin [option $cut -to] {
                 if {![regexp {^dtm/cdc/(?:req_sync1|clear_sync1|resp_sync1|ack_sync1)_reg/D$} $pin]} {
-                    error "Cut would hide released reset, synchronous data or payload timing: $pin"
+                    error "Cut would hide a reset from another source, synchronous data or payload timing: $pin"
                 }
                 incr control_count
             }
@@ -120,11 +115,12 @@ proc check_scope {} {
 setup positive
 uplevel #0 $constraint_block
 check_scope
-puts "PASS OOC reset scope: clk reset timed; external reset cuts only TCK async pins; release/data paths retained"
-set scoped {set_false_path -from [get_ports {rst trst_n}] -to $tck_async_resets}
+puts "PASS OOC reset scope: clk reset timed; only trst_n to the TCK async pins is cut; data paths retained"
+set scoped {set_false_path -from [get_ports trst_n] -to $tck_async_resets}
 foreach {name replacement} {
-    broad_reset_cut {set_false_path -from [get_ports {rst trst_n}]}
-    released_reset_cut {set_false_path -to $tck_async_resets}
+    broad_reset_cut {set_false_path -from [get_ports trst_n]}
+    any_source_reset_cut {set_false_path -to $tck_async_resets}
+    rst_reset_cut {set_false_path -from [get_ports {rst trst_n}] -to $tck_async_resets}
 } {
     setup positive
     set mutant [string map [list $scoped $replacement] $constraint_block]
@@ -132,7 +128,7 @@ foreach {name replacement} {
     if {![catch {uplevel #0 $mutant; check_scope} why]} { error "Accepted bad reset scope: $name" }
     puts "PASS negative $name: $why"
 }
-foreach mode {missing_stage missing_async_reg missing_reset_pin} {
+foreach mode {no_reset_pin} {
     setup $mode
     if {![catch {uplevel #0 $constraint_block} why]} { error "Missing guard for $mode" }
     puts "PASS negative $mode: $why"

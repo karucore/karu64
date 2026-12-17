@@ -31,11 +31,16 @@ enforcement remains a separate obligation.
 
 ## Progress checklist
 
-The combined functional gate passes on the current sources (2026-11-21
-16:02 UTC, [current record](#current-combined-validation-record)), which
-has one ring for `seed`, the reference rings, the dividers and counters,
-the meter, the soft straps and the strap-variant flow with its records.
-The one-ring image `20f8b265…` is built from them and board-accepted
+The combined functional gate does not pass as a whole on the current
+sources (2026-12-17, [current record](#current-combined-validation-record)).
+On the lab host two targets fail, `dbg-config-matrix-test` on a Verilator
+warning class and `strap-flow-test` on a file-time comparison; both fail
+without the change these sources add, which takes the conventional top's
+TCK reset straight from `trst_n`. Every other target passes. The gate
+passed on the sources of 2026-11-21 (16:02 UTC), which have one ring for
+`seed`, the reference rings, the dividers and counters, the meter, the soft
+straps and the strap-variant flow with its records. The one-ring image
+`20f8b265…` is built from those and board-accepted
 ([record](BOARD_ACCEPTANCE-2026-11-23.md)). The earlier
 image `ddb168e1…` was
 built from the sources of 2026-11-19, on which the gate passed. At commit
@@ -190,6 +195,51 @@ PYTHONPATH=test/dbg python3 -m unittest \
 ```
 
 ### Current combined validation record
+
+**The working sources of 2026-12-17: the conventional top's TCK reset comes from `trst_n` alone.**
+Run on the lab host with every target of the gate taken to the end
+(`make -k dbg-functional-gates`). `make dbg-test` itself stops at the first
+of the two targets that fail there:
+
+- `dbg-config-matrix-test` fails. The host's Verilator (5.053 devel) reports
+  five `SIMILARNAME` warnings in the floating-point sources (`karu_fpu.v`,
+  `karu_fzfa.v`, `karu_fadd.v`, `karu_fadd_d.v`), and the matrix accepts no
+  warning. It fails the same way on commits `39e67bb` and `13d1ce7`. With
+  that class waived, all seven configurations pass on these sources.
+- `strap-flow-test` fails, here at check 40 and in other runs at check 47
+  (three of six runs on its own): the test writes a bitstream within the
+  same file-time tick as the marker before it, and `rom_record.py fresh`
+  wants it strictly newer. None of its files differ from `13d1ce7`.
+
+`dbg-bscan-full-test` passes. It failed once in an earlier run of the gate,
+on sources that differ from these in comments only: OpenOCD read a counted
+FIFO twice. The cause of that failure is not established. The target then
+passed six times more under the load of this gate run and four times on its
+own, and the sources of `13d1ce7` passed it seven times under the same load.
+
+Every other target passes. Among them: `dbg-async-reset-test` (new: 170
+register bits with an asynchronous reset, each driven by the `trst_n` port;
+four mutants), `dbg-dtm-test` (94 checks), `dbg-reset-test` (48 checks),
+`dbg-ooc-reset-constraints-test`, `dbg-auth-bypass-test` and its image
+variant, the OpenOCD and GDB sessions through the conventional top and
+through the BSCAN tunnel, `dbg-auth-test`, and `dbg-board-harness-test` (244
+checks, 41 scripts).
+
+Not run on these sources: the formal suite and the composition (they stop at
+`karudbg_core`; only the inventory C1, which is in the gate, reads
+`karudbg_top`), `image-boot-test` and the U-Boot tests (their SoC has no
+debug transport), the timing templates in OpenSTA or Vivado (only the Tcl
+command model of the Vivado script is in the gate), a Vivado build, and
+anything on a board.
+
+Outside the gate, a simulation of the TAP as Yosys synthesizes it (16
+one-hot state flops) supports the
+[release requirement](#5-reset-clock-crossing-and-jtag). With the release
+of `trst_n` reaching the reset state's flop 100 ps before a TCK rising edge
+and the other flops 100 ps after it, and TMS low, the state register is all
+zero and stays so through 15 TCK cycles of TMS high. With the same split
+and TMS high, with the split reversed, and with no split, the TAP reaches
+Test-Logic-Reset. No gate target checks the release timing.
 
 **The sources of [image `20f8b265…`](MEASUREMENTS.md#fpga-image--2026-11-21), 2026-11-21 16:02 UTC.**
 `make dbg-test` passed in 904.99 seconds with all **475 captured input
@@ -723,9 +773,9 @@ checked from the shared ROM/map sources.
 - Honor a pending halt request before the first architectural instruction
   after reset. The optional reset-halt control bits may remain unimplemented.
 - Adopt and verify the transport CDC handshake and reset flushing. TCK-domain
-  reset behavior, including optional asynchronous TRST, is a separately
-  documented transport requirement; do not change core reset semantics to
-  match PULP's reset ports.
+  reset behavior, the asynchronous TRST included, is a separately
+  documented transport requirement (below); do not change core reset
+  semantics to match PULP's reset ports.
 - Provide a conventional JTAG TAP for ASIC integration and remote-bitbang
   simulation. Check IDCODE, BYPASS, DTMCS, DMI, busy/error recovery and reset.
 - Evaluate the FPGA BSCAN transport separately. PULP uses USER chains 3 and 4;
@@ -739,6 +789,45 @@ DM's `dmi_reset_i`: the DM gates request-ready low during that reset and
 discards the response-channel state. An already accepted command is not
 undone. A substitute DMI endpoint must honor the same cancellation contract;
 ordinary ready/valid rules apply outside reset.
+
+The conventional top, `karudbg_top`, has one asynchronous reset, `trst_n`. It
+goes from the port straight to the reset pins of the 170 TCK register bits
+(TAP, DTM and the TCK side of the DMI crossing), through no gate and no
+register, so a scan controller can hold it from a pin. `rst` is synchronous
+to `clk` and reaches no asynchronous pin. `make dbg-async-reset-test` checks
+both.
+
+- **The integration holds `trst_n` low during power-on reset**: the TRST pad
+  combined with the asynchronous power-on reset. `trst_n` must be low at some
+  time during every assertion of `rst`. `rst` resets only the core side of
+  the DMI crossing, and a request left standing on the TCK side would be
+  taken as a new request afterwards.
+- **The integration releases `trst_n` with recovery and removal met** at
+  every TCK reset pin, against both TCK edges (`tdo` and `tdo_oe` are
+  clocked on the falling one). The top has no release synchronizer, and
+  the timing templates leave the paths from the `trst_n` port untimed, so
+  this is the integration's to guarantee. Either of two ways does:
+  - `trst_n` rises only while TCK is stopped, and TCK starts again after
+    the release has settled at every reset pin.
+  - `trst_n` comes from a reset synchronizer in the TCK domain at
+    subsystem level: asserted at once, released after two TCK rising
+    edges, bypassed in scan mode, with its path to the reset pins timed.
+    [`karudbg_reset`](karudbg_reset.v) is that function without the
+    bypass.
+
+  A power-on reset that can end while a probe drives TCK needs the second
+  way. `trst_n` may fall at any time.
+- **A release that violates this can disable the TAP until the next
+  `trst_n`.** Synthesis may recode the 16 TAP states: Yosys gives each its
+  own flop. If the release reaches the flop of the reset state before a TCK
+  edge and the others after it, with TMS low, all 16 are zero afterwards,
+  and no TMS sequence leaves that. A simulation of the Yosys netlist of
+  the TAP shows it with the release 200 ps apart across a TCK edge; it is
+  not a silicon measurement.
+- **The FPGA wrapper** [`karudbg_bscan`](karudbg_bscan.v) builds the
+  transport's reset from the BSCAN reset and `rst` with
+  [`karudbg_reset`](karudbg_reset.v), which asserts at once and releases
+  after two TCK edges.
 
 The reserved DMI operation `op=3` produces sticky failed status without a DM
 request. A failure response coincident with Capture-DR may instead leave
@@ -768,7 +857,7 @@ recovery and actual GDB watchpoints. Its separate model and
 flag record are under `_build/dbg/obj_bscan_core_full/`, with results under
 `_build/dbg/bscan-full-*`. This covers the default full debug FPGA composition
 in simulation; it is separate from a physical cable/board acceptance.
-The two-edge reset-release conditioner works with stopped clocks; FPGA reset
+The wrapper's two-edge reset-release conditioner works with stopped clocks; FPGA reset
 ordering keeps the DM alive and holds the hart until the UI-side AXI responders
 leave reset. Physical board transport and recovery results are recorded in
 [board acceptance](BOARD_ACCEPTANCE.md).
@@ -828,6 +917,7 @@ acceptance are separate gates.
 | `dbg-measurements-collector-test` | Synthetic measurement parsing, source/tool/library staleness and compatible-baseline delta checks |
 | `dbg-config-matrix-test`, `dbg-asic-random-test` | Seven strict ASIC elaboration/lint compositions and six randomized full-feature startup seeds |
 | `dbg-ooc-reset-constraints-test` | Tcl command-model checks for timed synchronous reset, narrow TCK reset exceptions and fail-closed guards; no Vivado or physical timing claim |
+| `dbg-async-reset-test` | Scan rule of the conventional top. In the sources, asynchronous blocks only in the three transport files. In the elaborated top, 170 register bits with an asynchronous reset, each reset by the `trst_n` port itself and clocked by the `tck` port, and no latch. Four mutants |
 | `dbg-test` | Aggregate debug functional gate, including debug-enabled and debug-disabled protection tests; ordinary `make test` is a separate ISA regression |
 
 The gate has grown beyond this table. The authentication targets are listed
@@ -1357,8 +1447,10 @@ trigger implementation is tested.
   must remain usable while the hart is halted; distinguish hart halt/reset,
   `ndmreset`, `dmactive=0`, DMI reset and TAP reset. A platform-reset bus need
   not service SBA, but cancellation must not leave a stuck owner or stale reply.
-- [x] **E0.4** Keep the existing synchronous core/DM reset convention and
-  conditioned TCK reset release. Record ASIC clock-gating, scan/test-mode and
+- [x] **E0.4** Keep the existing synchronous core/DM reset convention. The
+  TCK registers have one asynchronous reset: `trst_n` straight from the port
+  in the conventional top, whose release the integration times, and
+  conditioned over two TCK edges in the FPGA wrapper. Record ASIC clock-gating, scan/test-mode and
   reset/isolation requirements with the SoC integrator; do not substitute
   blanket timing exceptions or a global asynchronous-reset conversion.
 - [x] **E0.5** Extend reusable fixtures: side-effect-counted MMIO, controllable
@@ -1769,8 +1861,10 @@ scope and the remaining technology-specific obligations.
   that ASIC goal. Inspect trigger issue gating, SBA arbitration, invalidation
   fanout and register-to-register paths in particular.
 - [x] **E4.6** Produce ASIC clock/reset/CDC/RDC and timing constraints for the
-  supported integration, retaining bundled-data bounds and reset-release
-  checks. Review test/scan and clock-gating interactions. NanGate45/Yosys and
+  supported integration, retaining bundled-data bounds; the templates leave
+  only the paths from the `trst_n` port to the TCK reset pins untimed, and
+  the integration times that release. Review test/scan and
+  clock-gating interactions. NanGate45/Yosys and
   OpenSTA are comparative estimates; foundry libraries, memory binding, PVT,
   physical timing and DFT signoff remain technology-specific acceptance gates.
 - [x] **E4.7** Rebuild the combined shipping FPGA image through the standard

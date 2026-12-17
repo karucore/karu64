@@ -26,7 +26,6 @@ module karudbg_jtag #(
     wire [33:0] t_response;
     wire [40:0] core_request;
     wire issue;
-    wire reset_n;
     reg [40:0] dmi_shift;
     reg [31:0] dtm_shift;
     reg [6:0] last_address;
@@ -35,7 +34,6 @@ module karudbg_jtag #(
     reg active;
     wire [1:0] capture_status;
 
-    assign reset_n = trst_n && !rst;
     assign hard_reset = dtm_sel && update && dtm_shift[17];
     assign clear = tap_reset || hard_reset;
     assign issue = dmi_sel && update && !clear && error == 0 &&
@@ -47,7 +45,7 @@ module karudbg_jtag #(
     assign req_op_o = core_request[1:0];
 
     karudbg_jtag_tap #(.IDCODE(IDCODE)) tap (
-        .tck(tck), .tms(tms), .tdi(tdi), .trst_n(reset_n),
+        .tck(tck), .tms(tms), .tdi(tdi), .trst_n(trst_n),
         .tdo(tdo), .tdo_oe(tdo_oe),
         .capture_o(capture), .shift_o(shift), .update_o(update),
         .reset_o(tap_reset), .dtmcs_select_o(dtm_sel), .dmi_select_o(dmi_sel),
@@ -63,8 +61,8 @@ module karudbg_jtag #(
         .resp_i({resp_data_i, resp_op_i})
     );
 
-    always @(posedge tck or negedge reset_n) begin
-        if (!reset_n) begin
+    always @(posedge tck or negedge trst_n) begin
+        if (!trst_n) begin
             dmi_shift <= 0; dtm_shift <= 0;
             last_address <= 0; last_data <= 0;
             error <= 0; active <= 0;

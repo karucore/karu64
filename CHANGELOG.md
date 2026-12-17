@@ -6,6 +6,47 @@ yet; unreleased changes appear first, followed by merged checkpoints.
 
 ## [Unreleased]
 
+### Changed — the conventional debug top takes its TCK reset straight from `trst_n` (breaking for integrations)
+
+- **Why.** A scan rule: no register output and no data signal may drive an
+  asynchronous reset pin. `karudbg_top` reset its TCK registers from a
+  two-stage release conditioner, and combined that reset with `rst`.
+- **`karudbg_top`** no longer instantiates `karudbg_reset`, and
+  `karudbg_jtag` and `karudbg_cdc` no longer combine `trst_n` with `rst`.
+  The `trst_n` port itself drives the reset pins of the 170 TCK register
+  bits. `rst` stays synchronous to `clk` and reaches no asynchronous pin.
+- **Integration contract.** `trst_n` must be low during power-on reset (the
+  TRST pad combined with the asynchronous power-on reset), at some time
+  during every assertion of `rst`. `rst` alone no longer resets the TCK
+  side, and a request left standing there would be taken as new afterwards.
+  The top no longer conditions the release either. The integration must
+  release `trst_n` with recovery and removal met at the TCK reset pins:
+  while TCK is stopped, or from its own TCK reset synchronizer with a
+  scan-mode bypass. A release that violates this can disable the TAP until
+  the next `trst_n`. On the Yosys netlist, whose TAP state is one-hot, a
+  release 200 ps apart across a TCK edge with TMS low leaves no state set
+  (a simulation, not a silicon measurement)
+  ([contract](dbg/README.md#5-reset-clock-crossing-and-jtag)).
+- **Constraints.** `dbg/karudbg.sdc.in` and `dbg/vivado_ooc.tcl` exempt only
+  the paths from the `trst_n` port to the TCK reset pins, and so do not
+  check that release.
+- **FPGA.** The wrapper `karudbg_bscan` keeps `karudbg_reset` (assert at
+  once, release after two TCK edges) and already gave the transport a reset
+  that includes `rst`, so its behaviour is the same. `dbg/karudbg_reset.v`
+  leaves the ASIC manifest `dbg/karudbg.f`. The VCU118 image was not
+  rebuilt.
+- **Tests.** New `make dbg-async-reset-test`, in the gate: asynchronous
+  blocks only in the three transport files, and in the elaborated top every
+  asynchronous reset pin driven by the `trst_n` port and clocked by the `tck`
+  port; four mutants. The core fixture and the authentication bench drive
+  `trst_n` as an integration must: low with the power-on reset, released
+  while TCK is stopped. No test checks the release timing. On the lab host
+  every gate target passes except `dbg-config-matrix-test` and
+  `strap-flow-test`, which fail the same way without this change.
+  `dbg-bscan-full-test` failed once in an earlier gate run, for a cause that
+  is not established, and has passed every run since
+  ([record](dbg/README.md#current-combined-validation-record)).
+
 ### Changed — the SP 800-90B assessment covers the one-ring source and proposes the Zkr rate
 
 - **The goal** is the RISC-V Zkr requirement for a physical source: all

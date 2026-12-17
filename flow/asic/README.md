@@ -82,8 +82,13 @@ reset domains, protection contract and acceptance gates are in
 [dbg/README.md](../../dbg/README.md). `NONSECURE` defaults to 1; integrations
 must preserve AXI attributes and use the documented cacheability restrictions
 before treating an external firewall as a security boundary.
-The combined top keeps core/DM reset synchronous and conditions asynchronous
-JTAG reset release over two TCK edges. Its `IDCODE` parameter must be set to
+The combined top keeps core/DM reset synchronous. Its only asynchronous reset
+is `trst_n`, which goes from the port straight to the reset pins of the TCK
+registers. The integration must hold `trst_n` low during power-on reset, and
+must release it with recovery and removal met at those pins: while TCK is
+stopped, or from its own TCK reset synchronizer with a scan-mode bypass. A
+release that violates this can disable the TAP until the next `trst_n`
+([reset contract](../../dbg/README.md#5-reset-clock-crossing-and-jtag)). Its `IDCODE` parameter must be set to
 the assigned platform identity; the default is a simulation placeholder.
 The October 29 full-extension audit reports zero initialized state and the
 same 97,024 data-array bits: nine macro candidates, two 1W2R register files
@@ -165,9 +170,10 @@ does not require stopping that clock.
 Use [dbg/karudbg.sdc.in](../../dbg/karudbg.sdc.in) as the conventional-top
 clock/reset/CDC timing template. Synchronous `rst` remains timed against
 `clk`, including new reset fanout. Exceptions cover only first-stage control
-synchronizers and external-reset ingress to TCK asynchronous reset pins;
-reset-release recovery/removal paths and bounded bundled-data paths remain
-timed. `ndmreset` resets the hart, arbiter and affected fabric responders
+synchronizers and the paths from the `trst_n` port to the TCK asynchronous
+reset pins; bounded bundled-data paths remain timed. The template therefore
+does not check the release of `trst_n`: an integration that releases it
+from a TCK reset synchronizer times recovery and removal from there. `ndmreset` resets the hart, arbiter and affected fabric responders
 together, preserving the DM; a transport reset preserves accepted commands and
 SBA work. Foundry RDC/CDC analysis must check those ownership and release
 contracts rather than applying blanket clock-group or reset cuts.
@@ -175,7 +181,12 @@ contracts rather than applying blanket clock-group or reset cuts.
 Scan insertion and clock-gating cells are SoC integration work. Quiesce the
 DMI/bus protocol around scan, provide the required test clocks and reset
 control, retain synchronizer identification, and re-establish protocol reset
-before functional execution. The generic RTL/constraints do not establish
+before functional execution. The RTL has no test-mode port. Its asynchronous
+reset pins are those of the 170 TCK register bits, each driven by the
+`trst_n` port itself (`make dbg-async-reset-test`); no other register has an
+asynchronous reset or set. The others are reset synchronously or, as some
+payload registers, not reset at all. Two TCK registers, `tdo` and `tdo_oe`, are clocked on
+the falling edge. The generic RTL/constraints do not establish
 scan coverage, ATPG, a foundry macro binding, PVT timing or silicon CDC/RDC
 signoff. `NONSECURE` and `SBA_ENABLE` are trusted static integration parameters;
 `SBA_ENABLE=0` also removes SBA discovery/capabilities and launch state from the
@@ -230,7 +241,10 @@ sources. `make dbg-asic-random-test` reuses one full-profile `KARU_ASIC` model
 for six randomized startup seeds; four-state checks remain separate. The
 constraints' executable scope regression is
 `make dbg-ooc-reset-constraints-test`; it checks the Tcl contract, not physical
-timing or technology-specific CDC selection.
+timing or technology-specific CDC selection. `make dbg-async-reset-test`
+checks the scan rule for asynchronous resets on the sources and on the
+elaborated transport of `karudbg_top`: such pins exist only on TCK registers,
+and each is driven by the `trst_n` port itself.
 
 `sources.tcl` supplies variables for the site's Genus script. It does not
 load technology libraries or run Cadence. The manifest was elaborated with

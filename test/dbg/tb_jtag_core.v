@@ -19,6 +19,9 @@ module tb_jtag_core #(parameter ROM_HEX = "") (
     reg por_on_srst=1'b0;
     initial por_on_srst=$test$plusargs("por_on_srst");
     wire por=rst || (por_on_srst && hart_reset);
+    // The top's trst_n is its only asynchronous reset, and the integration
+    // holds it low during power-on reset: TRST combined with that reset.
+    wire tck_rst_n=trst_n && !por;
     wire hart_reset_i;
     assign hart_reset_i=hart_reset && !por_on_srst;
     wire ndmreset_o, debug_mode_o, debug_resume_ack_o, trap;
@@ -115,21 +118,10 @@ module tb_jtag_core #(parameter ROM_HEX = "") (
     always @(posedge clk) if (seed_lfsr && seed_taken)
         seed_data <= {seed_data[14:0], seed_data[15] ^ seed_data[13] ^ seed_data[12] ^ seed_data[10]};
 `endif
-    karudbg_top #(.RESET_PC(64'h0001_0000), .ISLAND_ROM_HEX(ROM_HEX)) dut (.*,.rst(por),.tdo_oe());
+    karudbg_top #(.RESET_PC(64'h0001_0000), .ISLAND_ROM_HEX(ROM_HEX)) dut (.*,.rst(por),.trst_n(tck_rst_n),.tdo_oe());
 `else
-    karudbg_top dut (.*,.rst(por),.tdo_oe());
+    karudbg_top dut (.*,.rst(por),.trst_n(tck_rst_n),.tdo_oe());
 `endif
-    // Exercise the production reset conditioner, including startup with
-    // TCK stopped. Sample at its falling edge, after rising-edge NBA updates.
-    integer tck_release_edges;
-    always @(posedge tck or posedge por or negedge trst_n)
-        if (por || !trst_n) tck_release_edges <= 0;
-        else if (tck_release_edges < 2)
-            tck_release_edges <= tck_release_edges + 1;
-    always @(negedge tck)
-        if (!por && trst_n &&
-            dut.tck_reset_n !== (tck_release_edges >= 2))
-            $fatal(1,"Conventional top reset released before two TCK edges");
     assign debug_pc=dut.system.core.ifu_pc;
     assign debug_parked=dut.system.dm.parked_q;
     karudbg_test_ram #(.ENABLE_FIFO(1),.BOOT_LOOP(1)) memory (.*,.rst(por));

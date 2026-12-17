@@ -62,7 +62,6 @@ dbg/karudbg_bus.v
 dbg/karudbg_rom.v
 dbg/karudbg_axi.v
 dbg/karudbg_core.v
-dbg/karudbg_reset.v
 dbg/karudbg_top.v
 dbg/karudbg_jtag.v
 dbg/karudbg_jtag_tap.v

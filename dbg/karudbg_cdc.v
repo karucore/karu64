@@ -23,8 +23,6 @@ module karudbg_cdc (
     input wire resp_valid_i, output wire resp_ready_o, output wire dmi_reset_o,
     input wire [33:0] resp_i
 );
-    wire reset_n;
-    assign reset_n = trst_n && !rst;
     reg request_level, clear_level;
     reg [40:0] request_payload;
     reg response_level, clear_ack;
@@ -49,8 +47,11 @@ module karudbg_cdc (
 
     // Only handshake levels cross through synchronizers. Bundled payloads
     // remain fixed from before assertion until the return handshake completes.
-    always @(posedge tck or negedge reset_n) begin
-        if (!reset_n) begin
+    // trst_n is the only reset of this side. It must be low at some time
+    // during every assertion of rst: a request level left standing here
+    // would be taken as a new request after the core-side reset.
+    always @(posedge tck or negedge trst_n) begin
+        if (!trst_n) begin
             resp_sync1 <= 0; resp_sync2 <= 0;
             ack_sync1 <= 0; ack_sync2 <= 0;
             request_level <= 0;

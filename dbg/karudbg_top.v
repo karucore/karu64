@@ -99,14 +99,16 @@ module karudbg_top #(
     wire [6:0] req_addr;
     wire [1:0] req_op, resp_op;
     wire [31:0] req_data, resp_data;
-    wire tck_reset_n;
-    // The core/DM reset is synchronous to clk. TCK may be unrelated or
-    // stopped: assert its transport reset immediately, release after two
-    // TCK rising edges, and leave the DM's architectural state untouched.
-    karudbg_reset tck_reset_release (
-        .clk(tck), .reset_i(rst || !trst_n), .reset_n_o(tck_reset_n));
+    // The core/DM reset rst is synchronous to clk and reaches no
+    // asynchronous pin. trst_n is the only asynchronous reset: it goes from
+    // the port straight to the reset pins of the TCK registers (TAP, DTM and
+    // the TCK side of the DMI crossing), through no gate and no register.
+    // The integration must hold trst_n low during power-on reset, so that
+    // every assertion of rst also resets the TCK side. It must release
+    // trst_n with recovery and removal met at those pins: while tck is
+    // stopped, or from a tck reset synchronizer of its own (dbg/README.md).
     karudbg_jtag #(.IDCODE(IDCODE)) dtm (.clk(clk),.rst(rst),
-        .tck(tck),.tms(tms),.tdi(tdi),.trst_n(tck_reset_n),.tdo(tdo),.tdo_oe(tdo_oe),
+        .tck(tck),.tms(tms),.tdi(tdi),.trst_n(trst_n),.tdo(tdo),.tdo_oe(tdo_oe),
         .dmi_reset_o(dmi_reset),
         .req_valid_o(req_valid),.req_ready_i(req_ready),.req_addr_o(req_addr),
         .req_op_o(req_op),.req_data_o(req_data),.resp_valid_i(resp_valid),

@@ -360,7 +360,7 @@ $(DBG_BSCAN_CORE_MODEL): test/dbg/tb_bscan_remote.v test/dbg/xilinx_tap_model.v 
 	  -CFLAGS '-DKARUDBG_BSCAN_TARGET -DKARUDBG_CORE_TARGET' \
 	  test/dbg/tb_bscan_remote.v test/dbg/xilinx_tap_model.v \
 	  test/dbg/tb_jtag_core.v test/dbg/karudbg_test_ram.sv \
-	  dbg/karudbg_bscan_tunnel.v -f dbg/karudbg.f \
+	  dbg/karudbg_bscan_tunnel.v dbg/karudbg_reset.v -f dbg/karudbg.f \
 	  $(abspath test/dbg/remote_bitbang.cc) > $(DBG_BSCAN_CORE_BUILD_LOG) 2>&1
 
 .PHONY: dbg-bscan-core-flags-force

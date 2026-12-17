@@ -106,6 +106,13 @@ DBG_GATE_JOBS ?= 3
 dbg-test:
 	python3 test/dbg/run_validation.py --out $(BUILD)/dbg --jobs $(DBG_GATE_JOBS)
 
+# Scan rule of the conventional top: every asynchronous reset pin belongs to
+# a TCK register and is driven by the trst_n port itself. Runs its own mutants.
+.PHONY: dbg-async-reset-test
+dbg-async-reset-test:
+	python3 test/dbg/check_async_reset.py --self-test --out $(BUILD)/dbg/async-reset
+dbg-functional-gates: dbg-async-reset-test
+
 .PHONY: dbg-config-matrix-test
 dbg-config-matrix-test:
 	python3 test/dbg/check_config_matrix.py --out $(BUILD)/dbg/config-matrix --jobs 2

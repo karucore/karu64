@@ -519,8 +519,10 @@ cache-bypass contract. The default debug-page clause is not added around a
 custom PMA implementation. If the custom map excludes this page, the ROM
 remains inaccessible and debug entry cannot complete. The custom PMA must
 enforce the Debug Mode restriction itself.
-The conventional transport top synchronizes reset release over two TCK edges,
-including when TCK has been stopped; core/DM reset remains synchronous. The
+The conventional transport top has one asynchronous reset, `trst_n`, which
+goes from the port straight to its TCK registers. The integration holds it
+low during power-on reset and times its release against TCK; core/DM reset
+remains synchronous. The
 optional VCU118 integration uses a USER4 nested-TAP tunnel and keeps the DM
 alive across `ndmreset`, holding the hart until both sides of the DDR AXI path
 have completed reset cancellation. See the [debug guide](../dbg/README.md)
