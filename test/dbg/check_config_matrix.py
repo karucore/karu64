@@ -24,6 +24,15 @@ ROWS={'off':[], 'base':['KARU_DBG'], 'autoexec':['KARU_DBG','KARU_DBG_AUTOEXEC']
 WARNINGS=['WIDTH','UNUSED','UNOPTFLAT','CASEINCOMPLETE','BLKANDNBLK','INITIALDLY',
           'TIMESCALEMOD','COMBDLY','CMPCONST','WIDTHEXPAND','WIDTHTRUNC','DECLFILENAME',
           'PINCONNECTEMPTY','BLKSEQ','PROCASSINIT','VARHIDDEN']
+# Style warnings of the policy that only some Verilator releases have. A
+# -Wno- switch for a code a release does not know is an error, so these are
+# accepted in the log instead, and recorded with the row.
+ACCEPTED=['SIMILARNAME']
+
+def unexpected_warnings(lines):
+    """The %Warning lines of a lint log that the policy does not accept."""
+    return [line for line in lines if line.startswith('%Warning-')
+            and line[len('%Warning-'):].split(':',1)[0] not in ACCEPTED]
 
 def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def entries(path):return [x for line in path.read_text().splitlines()
@@ -60,7 +69,8 @@ def main():
         # anywhere in the manifest fails the row.
         diagnostics=(directory/'2-tool.log').read_text()
         warning_lines=[line for line in diagnostics.splitlines() if line.startswith('%Warning-')]
-        if warning_lines:raise RuntimeError(name+': unexpected lint warnings: '+repr(warning_lines))
+        unexpected=unexpected_warnings(warning_lines)
+        if unexpected:raise RuntimeError(name+': unexpected lint warnings: '+repr(unexpected))
         text=source_file.read_text()
         top_source=re.search(r'\bmodule\s+'+top+r'\b.*?\bendmodule\b',text,re.S)
         if not top_source:raise RuntimeError(name+': missing preprocessed top')

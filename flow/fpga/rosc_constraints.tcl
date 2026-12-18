@@ -1,8 +1,10 @@
 #	rosc_constraints.tcl -- constraints for the ring-oscillator noise source
 #	(flow/fpga/karu_rosc_rng.v). Source it after synth_design and call
-#	karu_constrain_rosc; after place_design, karu_check_rosc_placement; after
-#	route_design, karu_check_rosc_count. Each procedure checks what it works
-#	on and stops the build if the netlist is not what it expects.
+#	karu_constrain_rosc; after place_design, karu_check_rosc_placement; just
+#	before route_design, karu_route_rosc; after route_design (and any
+#	post-route phys_opt_design), karu_check_rosc_routes and
+#	karu_check_rosc_count. Each procedure checks what it works on and stops
+#	the build if the netlist is not what it expects.
 #
 #	The rings. Six of them: the four lanes (ring s has 3 + 2*s stages) and
 #	two reference rings built like lane 0 (3 stages). karu_constrain_rosc
@@ -364,6 +366,62 @@ proc karu_check_rosc_placement {} {
 		puts "KARU_ROSC_PLACED $name: [llength $luts] stages in [join $sites ,]; counter in $jsite, samplers in $ssite, coarse counters in $csite"
 		incr r
 	}
+}
+
+#	The nets routed first: each ring's loop (every stage's output, the last
+#	one also to the divider) and the outputs of its divider's two latches.
+proc karu_rosc_route_nets {} {
+	set noise [karu_rosc_noise]
+	set nets {}
+	set r 0
+	foreach ring [karu_rosc_rings $noise] {
+		foreach lut [karu_rosc_ring_luts $noise $ring] { lappend nets [get_nets -of_objects [get_pins $lut/O]] }
+		foreach cell {div_m div_s} {
+			lappend nets [get_nets -of_objects [get_pins "$noise/g_rings.g_cnt\[$r\].cnt/$cell/O"]]
+		}
+		incr r
+	}
+	return [lsort -unique $nets]
+}
+
+#	Just before route_design. The latches are loops, cut from timing, so the
+#	timing-driven router has no reason to keep their routes short, and in a
+#	crowded design it takes the long way round: in the build of 2026-12-18
+#	lane 0's divider reached 99 % of a limit (the master's output to the
+#	slave before the slave opens) where the reference rings, alike but for
+#	their routes, had 69 %. Routed first, alone and delay-driven, every
+#	latch output takes its tile's shortest route, the same for every ring,
+#	and on that placement lane 0 came to 68 % like the reference rings.
+#	The routes are fixed so the router and phys_opt_design keep them, and
+#	recorded for karu_check_rosc_routes.
+proc karu_route_rosc {} {
+	set nets [karu_rosc_route_nets]
+	route_design -nets $nets -delay
+	set ::karu_rosc_routes {}
+	foreach n $nets {
+		set status [get_property ROUTE_STATUS $n]
+		if {$status ne "ROUTED"} { error "karu_rosc: $n is $status after routing the rings first" }
+		dict set ::karu_rosc_routes [get_property NAME $n] [get_property ROUTE $n]
+	}
+	set_property IS_ROUTE_FIXED 1 $nets
+	puts "KARU_ROSC_ROUTED [llength $nets] ring and latch nets routed first and fixed"
+}
+
+#	After route_design and any post-route phys_opt_design: every net that
+#	karu_route_rosc routed still fixed and still on the route it was given.
+proc karu_check_rosc_routes {} {
+	if {![info exists ::karu_rosc_routes]} { error "karu_rosc: karu_route_rosc was not run before route_design" }
+	set nets [karu_rosc_route_nets]
+	if {[llength $nets] != [dict size $::karu_rosc_routes]} {
+		error "karu_rosc: [llength $nets] ring and latch nets now, [dict size $::karu_rosc_routes] routed first"
+	}
+	foreach n $nets {
+		set name [get_property NAME $n]
+		if {![dict exists $::karu_rosc_routes $name]} { error "karu_rosc: $name was not routed first" }
+		if {![get_property IS_ROUTE_FIXED $n]} { error "karu_rosc: $name is no longer fixed" }
+		if {[get_property ROUTE $n] ne [dict get $::karu_rosc_routes $name]} { error "karu_rosc: $name was routed again after karu_route_rosc" }
+	}
+	puts "KARU_ROSC_ROUTES [llength $nets] ring and latch routes as routed first"
 }
 
 #	Delays as the timing model has them, in ns, in one corner (SLOW or FAST):

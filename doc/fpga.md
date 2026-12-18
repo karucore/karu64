@@ -48,6 +48,11 @@ The current debug image is `20f8b265…630a`. It meets 75 MHz (setup
 ([record](../dbg/BOARD_ACCEPTANCE-2026-11-23.md)): OpenOCD's software
 address translation fails with known walker results, the OpenSSL matrix
 needs its completion phase, and five authentication cases were not run.
+The image `fbd836fa…` (2026-12-18, the sources of `a8fad76`, a new
+authentication key) is built for a board test and not yet tested on the
+board. Its rings and latch outputs were routed first by hand, the step
+that the flow now makes
+([measurements](../dbg/MEASUREMENTS.md#fpga-image--2026-12-18)).
 The OpenOCD and boot/detach findings are in
 [the campaign record](../dbg/BOARD_ACCEPTANCE.md).
 [The board test plan](../dbg/BOARD_TEST_PLAN.md) has the procedure. The
@@ -446,6 +451,16 @@ instruction-memory latency.
     value being written to another entropy CSR, every CSR set and clear
     instruction would close one. `make zkr-loop-test` checks that without
     Vivado.
+    Before the rest of the design, the flow routes each ring and the
+    outputs of its divider's two latches, alone and delay-driven, and
+    fixes those routes (`KARU_ROSC_ROUTED`); after routing it stops unless
+    every one is still fixed and unchanged (`KARU_ROSC_ROUTES`). The
+    latches are loops, cut from timing, so the timing-driven router has
+    no reason to keep their routes short: routed with the rest, lane 0's
+    divider once reached 99 % of a limit below where the reference rings,
+    alike but for their routes, had 69 %; routed first, on the same
+    placement, every latch output takes its tile's shortest route and
+    lane 0 came to 68 % like the reference rings.
     After routing, every image build reads the routed design, prints one
     `KARU_ROSC_COUNT` line per ring, and stops unless all of the checks
     below hold. Each is evaluated in four uniform states, every delay

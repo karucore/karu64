@@ -257,9 +257,16 @@ rc, out = record()
 check(rc == 1 and "the conversion changed 2 strap bits" in out, "refused: a variant with one table where its log has two straps changed", out)
 
 # ---- the boot ROM image tied to its bitstream ----
+# A bitstream comes hours after its build's hash. Written here at once, it can get the hash's own time
+# stamp: file times advance by the kernel's clock tick, not by the nanosecond. So each bitstream written
+# as "built after the hash" is given a time one second after it; the cases at the boundary set theirs.
+def written_after(path, ref):
+    t = os.stat(ref).st_mtime_ns + 1_000_000_000
+    os.utime(path, ns=(t, t))
 (OUT / "rom.hex").write_text("0000000000000001\n")
 rc, out = run(ROM, "before", "--rom", f"{p}/rom.hex", "--out", f"{p}/rom.before")
 (OUT / "built.bit").write_bytes(bytes(image))
+written_after(OUT / "built.bit", OUT / "rom.before")
 rc2, out2 = run(ROM, "write", "--bit", f"{p}/built.bit", "--rom", f"{p}/rom.hex", "--before", f"{p}/rom.before", "--out", f"{p}/rom.json")
 check(rc == 0 and rc2 == 0, "a ROM image is hashed before a build and tied to the bitstream after it", out + out2)
 mark = os.stat(OUT / "rom.before").st_mtime_ns
@@ -286,6 +293,7 @@ check(rc == 1 and "not the bitstream of the record" in out, "refused: the ROM re
 (OUT / "isl.hex").write_text("00000000000000aa\n")
 rc, out = run(ROM, "before", "--rom", f"{p}/isl.hex", "--out", f"{p}/isl.before")
 (OUT / "built2.bit").write_bytes(bytes(image))
+written_after(OUT / "built2.bit", OUT / "isl.before")
 rc2, out2 = run(ROM, "fresh", "--bit", f"{p}/built2.bit", "--rom", f"{p}/isl.hex", "--before", f"{p}/isl.before")
 check(rc == 0 and rc2 == 0 and "unchanged since" in out2 and not (OUT / "isl.json").exists(),
       "fresh: a bitstream written after the island ROM was hashed, the ROM unchanged; no record written", out2)
@@ -297,6 +305,7 @@ os.utime(OUT / "built2.bit", ns=(mark, mark))
 rc, out = run(ROM, "fresh", "--bit", f"{p}/built2.bit", "--rom", f"{p}/isl.hex", "--before", f"{p}/isl.before")
 check(rc == 1 and "not newer than this build's start" in out, "fresh refuses a bitstream with exactly the hash's time stamp", out)
 (OUT / "built2.bit").write_bytes(bytes(image))
+written_after(OUT / "built2.bit", OUT / "isl.before")
 (OUT / "isl.hex").write_text("00000000000000ab\n")
 rc, out = run(ROM, "fresh", "--bit", f"{p}/built2.bit", "--rom", f"{p}/isl.hex", "--before", f"{p}/isl.before")
 check(rc == 1 and "changed while the image was built" in out, "fresh refuses an island ROM that changed during the build", out)

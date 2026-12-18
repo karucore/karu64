@@ -6,6 +6,58 @@ yet; unreleased changes appear first, followed by merged checkpoints.
 
 ## [Unreleased]
 
+### Built — VCU118 image `fbd836fa…` (2026-12-18), for a board test
+
+- The sources of `a8fad76` with a new authentication key (fingerprint
+  `13fb308a540f01b5`). **Not yet tested on the board.**
+- The `make` build stopped at the routed check of the counters: lane 0's
+  divider at 99 % of a limit of 80 %. The image was completed by hand from
+  that build's placement, with the rings and the dividers' latch outputs
+  routed first and fixed (below), then with the flow's checks and record
+  steps. It cannot be rebuilt from a commit.
+- Timing met: setup +0.043 ns, hold +0.011 ns, pulse width +0.005 ns; no
+  DRC errors. All six `KARU_ROSC_COUNT` checks `ok`, the dividers at 68 %
+  of their limit or less. Straps `lane=0`, k at least 16, rings `0x0f`.
+- Bundle `b175c9f7…`. Details in
+  [measurements](dbg/MEASUREMENTS.md#fpga-image--2026-12-18); what to test
+  first in the [board test plan](dbg/BOARD_TEST_PLAN.md).
+
+### Changed — the image build routes the rings and their dividers' latches first
+
+- **Why.** The latches of each ring's divider are loops, cut from timing,
+  so the router has no reason to keep their routes short. In the build of
+  2026-12-18 it took a detour on lane 0's, and that divider reached 99 % of
+  a limit (80 %) where the reference rings, alike but for their routes,
+  had 69 %.
+- **`flow/fpga/rosc_constraints.tcl`.** `karu_route_rosc` routes the six
+  rings' 30 nets and the dividers' 12 latch outputs first, alone and
+  delay-driven, and fixes and records them; `karu_check_rosc_routes`
+  stops the build if one is unfixed, missing or routed again.
+  `flow/fpga/xcvu9p-ddr-synth.tcl` calls the first just before
+  `route_design` and the second before `karu_check_rosc_count`, in images
+  with `KARU_ZKR`.
+- **Effect.** On the post-placement checkpoint of that build, every latch
+  output takes its tile's shortest route and lane 0 comes to 68 %, like
+  the reference rings; timing is met, and all 42 routes come through
+  `route_design` and the post-route `phys_opt_design` unchanged.
+- **Tests.** A run on that checkpoint, not a make target: the check stops
+  if `karu_route_rosc` did not run, passes right after it, and stops on
+  three mutants (a latch output unfixed, one routed again, one missing from
+  the record). No `make` build with the change has run yet.
+
+### Fixed — two gate targets that failed on the lab host (tests only)
+
+- `dbg-config-matrix-test` accepts Verilator's `SIMILARNAME` style
+  warnings and records them with the configuration. A `-Wno-` switch for a
+  warning code that a Verilator release does not know is an error, so the
+  code is accepted in the log check.
+- `strap-flow-test` gives each bitstream that it writes as built after a
+  hash a file time one second after that hash's marker: file times advance
+  by the kernel's clock tick, and a write in the same tick made
+  `rom_record.py fresh` refuse it. With an emulated coarse tick the old test
+  fails at check 40 and the new one passes all 70 checks. Neither change
+  has been run on the lab host yet.
+
 ### Changed — the conventional debug top takes its TCK reset straight from `trst_n` (breaking for integrations)
 
 - **Why.** A scan rule: no register output and no data signal may drive an
@@ -33,8 +85,8 @@ yet; unreleased changes appear first, followed by merged checkpoints.
 - **FPGA.** The wrapper `karudbg_bscan` keeps `karudbg_reset` (assert at
   once, release after two TCK edges) and already gave the transport a reset
   that includes `rst`, so its behaviour is the same. `dbg/karudbg_reset.v`
-  leaves the ASIC manifest `dbg/karudbg.f`. The VCU118 image was not
-  rebuilt.
+  leaves the ASIC manifest `dbg/karudbg.f`. The VCU118 image `fbd836fa…`
+  (above) is built from these sources.
 - **Tests.** New `make dbg-async-reset-test`, in the gate: asynchronous
   blocks only in the three transport files, and in the elaborated top every
   asynchronous reset pin driven by the `trst_n` port and clocked by the `tck`

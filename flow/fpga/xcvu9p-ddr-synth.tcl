@@ -299,6 +299,10 @@ if {[info exists ::env(KARU_DEFINES)] && [lsearch -exact $::env(KARU_DEFINES) KA
 write_checkpoint -force [karu_build_path vcu118_ddr_postplace.dcp]
 karu_private_file [karu_build_path vcu118_ddr_postplace.dcp]
 phys_opt_design {*}$phys_opt_args
+#	the rings and their dividers' latches routed first and fixed
+if {[info exists ::env(KARU_DEFINES)] && [lsearch -exact $::env(KARU_DEFINES) KARU_ZKR] >= 0} {
+	karu_route_rosc
+}
 route_design {*}$route_args
 set route_slack [get_property SLACK [get_timing_paths -delay_type min_max]]
 if {$route_slack < 0 || [env_truthy KARU_POST_ROUTE_PHYS_OPT]} {
@@ -330,6 +334,7 @@ report_utilization -hierarchical -hierarchical_depth 2 -file [karu_rpt_path vcu1
 #	its limits), and the straps this image has (strap_variant.tcl makes an
 #	image with other straps from the checkpoint written below).
 if {[info exists ::env(KARU_DEFINES)] && [lsearch -exact $::env(KARU_DEFINES) KARU_ZKR] >= 0} {
+	karu_check_rosc_routes
 	karu_check_rosc_count [get_property PERIOD [get_clocks cpu_clk]]
 	source [karu_repo_path flow fpga strap_variant.tcl]
 	karu_strap_report

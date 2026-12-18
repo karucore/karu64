@@ -209,6 +209,107 @@ likely explanation, not a proven one, and this mapped full-debug netlist
 fails 200 MHz by 1.08 ns as it stands. The 200 MHz ASIC goal remains open,
 as before.
 
+## FPGA image — 2026-12-18
+
+Bitstream `fbd836fa8260e41d13a47dbfce5d6d61441c3b82f693733ec76d316e258f0fbd`,
+for a board test of the sources of `a8fad76` (the conventional debug top's
+TCK reset from `trst_n`; the FPGA wrapper behaves as before). **Not yet
+tested on the board.** It is not a `make` build from start to end: the
+build stopped at the routed check of the counters, and the image was
+completed by hand from that build's own placement, as below.
+
+- **Build.** `make vcu118-ddr-sgmii-rom-rva23s64-dbg VIVADO_THREADS=8`,
+  with U-Boot v2026.10 (`5508406582f6`) cloned fresh into the build
+  directory, from karu64 `a8fad76` and karudeb `0a93ccc` (one README
+  commit after `db180ff`: the device tree `784e2762…` and OpenSBI
+  `cbbbe5ce…` are the same files). 2026-12-18 06:57 to 10:20 UTC, on a
+  shared 14-CPU host (synthesis 40, `opt_design` 10, placement 68, routing
+  49 minutes). The build generated a new authentication key. The working
+  tree had uncommitted changes in two tests only
+  (`test/dbg/check_config_matrix.py`, `test/test_strap_flow.py`), as the ROM
+  manifest records; neither is an input of the image.
+- **Why it stopped.** Timing was met (setup +0.047 ns, hold +0.010 ns,
+  pulse width +0.005 ns), but `karu_check_rosc_count` found lane 0's
+  divider at 99 % of a limit in the slow corner's maximum state: the
+  master's new output reaching the slave before the slave opens, limit
+  80 %. The other five rings were `ok`; the reference rings, alike but for
+  their routes, at 69 %. The flow writes the routed checkpoint only after
+  that check, so only the post-placement checkpoint was kept.
+- **The cause: the routes of the latch outputs.** The latches are loops,
+  cut from timing, so the router has no reason to keep their routes short.
+  From the build's post-placement checkpoint, after the flow's pre-route
+  `phys_opt_design`, the six rings' 30 nets and the dividers' 12 latch
+  outputs were routed first, alone and delay-driven (`route_design -nets
+  … -delay`), and fixed. Every latch output then takes its tile's shortest
+  route, 9 routing nodes, the same for every ring, and lane 0's divider
+  comes to 68 %, the same as the reference rings.
+- **Completion** (scripts `_build/z23/trial.tcl` and `_build/z25/finish.tcl`,
+  not tracked). After the 42 nets: `route_design` and the post-route
+  `phys_opt_design -directive AggressiveExplore` that the recipe sets
+  (`KARU_POST_ROUTE_PHYS_OPT=1`). All 42 routes were unchanged after both.
+  Then the end of `flow/fpga/xcvu9p-ddr-synth.tcl` step for step, with the
+  tracked scripts: the reports, `karu_check_rosc_count`,
+  `karu_strap_report`, the routed checkpoint, the `.ltx` and
+  `write_bitstream`. Then the recipe's record steps (`rom_record.py write`,
+  `fresh` and `verify`, `auth_record.py write`) and
+  `make vcu118-program-bundle`. The flow now makes the routing step itself
+  (`karu_route_rosc`, checked by `karu_check_rosc_routes`;
+  [FPGA guide](../doc/fpga.md#debug-image)); no `make` build of it has run,
+  so this image cannot be rebuilt from a commit.
+- **Final timing:** setup WNS +0.043 ns, TNS 0, over 279,621 endpoints;
+  hold WHS +0.011 ns; pulse width +0.005 ns; all 22 bus-skew constraints
+  met. The post-route `phys_opt_design` changed neither figure.
+- DRC: 0 errors (`report_drc`, and at `write_bitstream`). Routing: no
+  unrouted, partly routed or conflicting net.
+- The self-checking constraints ran in the build: `KARU_LOOP_CHECK`,
+  `KARU_ROSC_CONSTRAINTS rings=6` and six `KARU_ROSC_PLACED` lines with
+  the sites of 2026-11-21. At completion: `KARU_STRAP lane=0 kshift=0 (k
+  at least 16) rings=0x0f`, and `KARU_PRIVATE` for the routed checkpoint
+  and the bitstream.
+- **The routed check of the counters** (all six `KARU_ROSC_COUNT` lines
+  end in `ok`; the columns as on 2026-11-21):
+
+  | Ring | Period, slow / fast | Divider, worst | Mixed (diagnostic) | Counter clock | Pulse-width slack | Johnson slack | Spread, coarse late |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | lane 0 (3 stages) | 0.830 / 0.376 ns | 68 % | 127 % | 0.752 / 0.361 ns (1.37, 1.31) | 0.065 ns | 0.069 ns | 0.11, 0.43 |
+  | lane 1 (5) | 1.076 / 0.506 ns | 53 % | 88 % | 1.012 / 0.486 ns (1.84, 1.77) | 0.185 ns | 0.375 ns | 0.12, 0.47 |
+  | lane 2 (7) | 1.572 / 0.736 ns | 49 % | 173 % | 1.472 / 0.707 ns (2.68, 2.57) | 0.405 ns | 0.729 ns | 0.10, 0.20 |
+  | lane 3 (9) | 2.132 / 1.002 ns | 26 % | 134 % | 2.004 / 0.962 ns (3.64, 3.50) | 0.585 ns | 0.618 ns | 0.05, 0.16 |
+  | reference 0 | 0.830 / 0.376 ns | 68 % | 129 % | 0.752 / 0.361 ns (1.37, 1.31) | 0.065 ns | 0.125 ns | 0.11, 0.35 |
+  | reference 1 | 0.830 / 0.376 ns | 68 % | 129 % | 0.752 / 0.361 ns (1.37, 1.31) | 0.065 ns | 0.125 ns | 0.11, 0.35 |
+
+  No coarse counter arrives early. The 3-stage rings make 16.1 to 35.5
+  periods per 75 MHz clock (limit 56). The rings are faster than in
+  `20f8b265…` (3-stage 0.83 against 0.91 ns slow), and the 3-stage
+  counter clocks have less margin (1.37 and 1.31 times the flip-flop's
+  limits, against 1.47 and 1.41), the same as in the small design with
+  pins.
+- Resources: 377,473 LUTs (31.9 %), 92,378 registers, 451.5 block-RAM
+  tiles, 29 DSPs, 1 SYSMONE4; 82 LUTs and 53 registers more than
+  `20f8b265…`. The entropy source has 910 LUTs, of which the rings,
+  dividers and counters 198.
+- **Boot ROM.** `_build/vcu118_fuboot.hex` (`84e3beab…`): fu-boot,
+  OpenSBI `cbbbe5ce…` and the device tree `784e2762…`, and U-Boot built
+  2026-12-18 07:02:23 UTC, which it prints. `flow/boot` and the island
+  ROM's sources are unchanged since `39e67bb`. The ROM was not compared
+  byte by byte with `73df94eb…`, which went with the build directory.
+  fu-boot and U-Boot were built by `$RISCV/bin/riscv64-unknown-elf-gcc`
+  16.1.0.
+- **Island ROM.** `_build/vcu118_auth_rom.hex` (`29088972…`), with the
+  flags of 2026-11-21 and a new key, fingerprint `13fb308a540f01b5`.
+- **Records.** `_build/vcu118_ddr.rom.json`: bitstream `fbd836fa…`, ROM
+  `84e3beab…`, hashed before the build at 07:02:45 UTC. The authentication
+  record `_build/vcu118_auth_record.json` was written after
+  `rom_record.py fresh` found the bitstream newer than the island ROM's
+  hash and the ROM unchanged, and after the ROM record was verified for the
+  same bitstream.
+- **Bundle.** `_build/vcu118_programming.tgz`, SHA-256
+  `b175c9f7c0a1fac0ee1d99344d42f4aa35418dbd101057e34a5c127efbb144c6`, mode
+  600: the bitstream, the `.ltx`, the ROM record, the ROM manifest, the
+  device tree to serve (`784e2762…`), the authentication record and the
+  key. The bundle rule verified the ROM record and the authentication
+  record before it packed them.
+
 ## FPGA image — 2026-11-21
 
 `make vcu118-ddr-sgmii-rom-rva23s64-dbg VIVADO_THREADS=8
