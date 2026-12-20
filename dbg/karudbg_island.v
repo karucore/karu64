@@ -181,6 +181,12 @@ module karudbg_island #(
     end
 
     // ---- island memory ----
+    // The ROM array and its loading from ROM_HEX are a model for simulation
+    // and FPGA builds. Synthesis for an ASIC ignores this initial block, so
+    // the array would come out empty and the hart, whose reset PC is in the
+    // ROM, could not start: an ASIC must put a real ROM macro with the
+    // window code at [ROM_BASE, ROM_END), and an SRAM macro at
+    // [SRAM_BASE, SRAM_END) (flow/asic/README.md, the handoff obligations).
     initial begin
         for (k = 0; k < ROM_WORDS; k = k + 1) rom[k] = 64'b0;
         if (ROM_HEX != "") $readmemh(ROM_HEX, rom);

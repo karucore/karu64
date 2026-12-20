@@ -74,12 +74,15 @@ module key_expansion
             prev_key_s[word] = prev_rnd_key_i[(word*32) +: 32];
         end
 
-        rnd_s[2:0] = rnd_i[2:0];
+        // the round number, its top bit inverted outside the operation's
+        // valid rounds (AES-256: 2..14, AES-128: 1..10); assigned whole
+        // before any use, so no bit is read before it is written
+        rnd_s = {aes_kop_i ? ((rnd_i < 4'd2 || rnd_i > 4'd14) ? ~rnd_i[3] : rnd_i[3])
+                           : ((rnd_i > 4'd10 || rnd_i == 4'd0) ? ~rnd_i[3] : rnd_i[3]),
+                 rnd_i[2:0]};
 
         // AES-256 key expansion reg
         if (aes_kop_i) begin
-
-            rnd_s[3] = (rnd_i < 4'd2 || rnd_i > 4'd14) ? ~rnd_i[3] : rnd_i[3];
 
             if (rnd_s[0]) begin
 
@@ -101,8 +104,6 @@ module key_expansion
 
         // AES-128 key expansion reg
         end else begin
-
-            rnd_s[3]   = (rnd_i > 4'd10 || rnd_i == 4'd0) ? ~rnd_i[3] : rnd_i[3];
 
             r_s = rnd_s - 1;
 

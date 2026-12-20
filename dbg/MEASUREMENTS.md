@@ -209,14 +209,92 @@ likely explanation, not a proven one, and this mapped full-debug netlist
 fails 200 MHz by 1.08 ns as it stands. The 200 MHz ASIC goal remains open,
 as before.
 
+## FPGA image — 2026-12-20
+
+Bitstream `50955c3ba7bf3706410c202d06983b34bdf2e2097d6230e2eec06791fd33d5e1`,
+for a board test. **Not yet tested on the board.** It replaces `fbd836fa…`
+([2026-12-18](#fpga-image--2026-12-18)), and it is the first `make` build
+that routes the rings and their dividers' latch outputs first
+(`karu_route_rosc`).
+
+- **Build.** `make vcu118-ddr-sgmii-rom-rva23s64-dbg VIVADO_THREADS=8`,
+  with the U-Boot v2026.10 clone of 2026-12-18 (`5508406582f6`), from
+  karu64 `fd80eb2` and two edits committed after it, which the ROM
+  manifest lists as uncommitted: `rtl/zvk/aes_key_expansion.v` assigns the
+  round number `rnd_s` in one statement (proven equivalent), and
+  `dbg/karudbg_island.v` has a new comment. karudeb `658e907`: its changes
+  after `0a93ccc` are the Linux build scripts and the README; the device
+  tree `784e2762…` and OpenSBI `cbbbe5ce…` are the same files. 2026-12-20
+  06:16 to 08:20 UTC, on a 28-CPU host (synthesis 25, `opt_design` 6,
+  placement 38, routing 28 minutes). The key file of 2026-12-18 was used
+  again. No tracked file changed during the build.
+- **The rings' routes.** `karu_route_rosc` routed the six rings' 30 nets
+  and the dividers' 12 latch outputs first and fixed them
+  (`KARU_ROSC_ROUTED 42`); `karu_check_rosc_routes` found all 42 unchanged
+  after `route_design` and the post-route `phys_opt_design`
+  (`KARU_ROSC_ROUTES 42`).
+- **Final timing:** setup WNS +0.038 ns, TNS 0, over 279,651 endpoints;
+  hold WHS +0.010 ns; pulse width +0.005 ns. The post-route
+  `phys_opt_design` (`KARU_POST_ROUTE_PHYS_OPT=1`) found nothing to
+  improve. All 22 bus-skew constraints met; the closest, from reference
+  1's Johnson counter to its samplers, with 0.005 ns of slack against a
+  requirement of 0.442 ns.
+- DRC: 0 errors at `write_bitstream`. Routing: no unrouted or partly
+  routed net, no node overlap.
+- The self-checking constraints: `KARU_LOOP_CHECK`,
+  `KARU_ROSC_CONSTRAINTS rings=6` and six `KARU_ROSC_PLACED` lines with the
+  sites of 2026-11-21; `KARU_STRAP lane=0 kshift=0 (k at least 16)
+  rings=0x0f`; `KARU_PRIVATE` for the checkpoints and the bitstream.
+- **The routed check of the counters** (all six `KARU_ROSC_COUNT` lines
+  end in `ok`; the columns as on 2026-11-21):
+
+  | Ring | Period, slow / fast | Divider, worst | Mixed (diagnostic) | Counter clock | Pulse-width slack | Johnson slack | Spread, coarse late |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | lane 0 (3 stages) | 0.830 / 0.376 ns | 68 % | 127 % | 0.752 / 0.361 ns (1.37, 1.31) | 0.065 ns | 0.206 ns | 0.12, 0.44 |
+  | lane 1 (5) | 1.076 / 0.506 ns | 53 % | 90 % | 1.012 / 0.486 ns (1.84, 1.77) | 0.185 ns | 0.304 ns | 0.14, 0.27 |
+  | lane 2 (7) | 1.572 / 0.736 ns | 49 % | 173 % | 1.472 / 0.707 ns (2.68, 2.57) | 0.405 ns | 0.789 ns | 0.09, 0.21 |
+  | lane 3 (9) | 2.124 / 0.994 ns | 27 % | 143 % | 1.988 / 0.954 ns (3.61, 3.47) | 0.585 ns | 1.194 ns | 0.07, 0.13 |
+  | reference 0 | 0.830 / 0.376 ns | 68 % | 129 % | 0.752 / 0.361 ns (1.37, 1.31) | 0.065 ns | 0.206 ns | 0.18, 0.22 |
+  | reference 1 | 0.830 / 0.376 ns | 68 % | 129 % | 0.752 / 0.361 ns (1.37, 1.31) | 0.065 ns | 0.202 ns | 0.19, 0.55 |
+
+  No coarse counter arrives early. The 3-stage rings make 16.1 to 35.5
+  periods per 75 MHz clock (limit 56). Against `fbd836fa…` the periods and
+  the dividers are the same but for lane 3 (2.124 against 2.132 ns slow);
+  the least Johnson slack is 0.202 ns, against 0.069 ns there.
+- Resources: 377,800 LUTs (32.0 %), 92,390 registers, 451.5 block-RAM
+  tiles, 29 DSPs, 1 SYSMONE4; 327 LUTs and 12 registers more than
+  `fbd836fa…`. The entropy source has 911 LUTs, of which the rings,
+  dividers and counters 198.
+- **Boot ROM.** `_build/vcu118_fuboot.hex` (`492bb40c…`): fu-boot, OpenSBI
+  `cbbbe5ce…` and the device tree `784e2762…`, and U-Boot built
+  2026-12-20 06:21:19 UTC, which it prints. fu-boot and U-Boot were built
+  by `$RISCV/bin/riscv64-unknown-elf-gcc` 16.1.0.
+- **Island ROM.** `_build/vcu118_auth_rom.hex` (`29088972…`), the file of
+  2026-12-18, unchanged: the flags of 2026-11-21 and the key with
+  fingerprint `13fb308a540f01b5`.
+- **Records.** `_build/vcu118_ddr.rom.json`: bitstream `50955c3b…`, ROM
+  `492bb40c…`, hashed before the build at 06:22:02 UTC. The authentication
+  record `_build/vcu118_auth_record.json` was written after
+  `rom_record.py fresh` found the bitstream newer than the island ROM's
+  hash and the ROM unchanged, and after the ROM record was verified for the
+  same bitstream.
+- **Bundle.** `_build/vcu118_programming.tgz`, SHA-256
+  `fce3f1db26a63d6e8cbb029e9a2fab67081a99b1ac4451e80999b61d7fead152`, mode
+  600: the bitstream, the `.ltx`, the ROM record, the ROM manifest, the
+  device tree to serve (`784e2762…`), the authentication record and the
+  key. The bundle rule verified the ROM record and the authentication
+  record before it packed them.
+
 ## FPGA image — 2026-12-18
 
 Bitstream `fbd836fa8260e41d13a47dbfce5d6d61441c3b82f693733ec76d316e258f0fbd`,
 for a board test of the sources of `a8fad76` (the conventional debug top's
-TCK reset from `trst_n`; the FPGA wrapper behaves as before). **Not yet
-tested on the board.** It is not a `make` build from start to end: the
-build stopped at the routed check of the counters, and the image was
-completed by hand from that build's own placement, as below.
+TCK reset from `trst_n`; the FPGA wrapper behaves as before).
+**Superseded by the [image of 2026-12-20](#fpga-image--2026-12-20) and
+never tested on the board**; its bundle is archived on the build host in
+`_build/fpga_archive/2026-12-18-fbd836fa/`. It is not a `make` build from
+start to end: the build stopped at the routed check of the counters, and
+the image was completed by hand from that build's own placement, as below.
 
 - **Build.** `make vcu118-ddr-sgmii-rom-rva23s64-dbg VIVADO_THREADS=8`,
   with U-Boot v2026.10 (`5508406582f6`) cloned fresh into the build
@@ -254,8 +332,8 @@ completed by hand from that build's own placement, as below.
   `fresh` and `verify`, `auth_record.py write`) and
   `make vcu118-program-bundle`. The flow now makes the routing step itself
   (`karu_route_rosc`, checked by `karu_check_rosc_routes`;
-  [FPGA guide](../doc/fpga.md#debug-image)); no `make` build of it has run,
-  so this image cannot be rebuilt from a commit.
+  [FPGA guide](../doc/fpga.md#debug-image)), first in the build of
+  2026-12-20; this image cannot be rebuilt from a commit.
 - **Final timing:** setup WNS +0.043 ns, TNS 0, over 279,621 endpoints;
   hold WHS +0.011 ns; pulse width +0.005 ns; all 22 bus-skew constraints
   met. The post-route `phys_opt_design` changed neither figure.

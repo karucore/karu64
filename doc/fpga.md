@@ -48,11 +48,13 @@ The current debug image is `20f8b265…630a`. It meets 75 MHz (setup
 ([record](../dbg/BOARD_ACCEPTANCE-2026-11-23.md)): OpenOCD's software
 address translation fails with known walker results, the OpenSSL matrix
 needs its completion phase, and five authentication cases were not run.
-The image `fbd836fa…` (2026-12-18, the sources of `a8fad76`, a new
-authentication key) is built for a board test and not yet tested on the
-board. Its rings and latch outputs were routed first by hand, the step
-that the flow now makes
-([measurements](../dbg/MEASUREMENTS.md#fpga-image--2026-12-18)).
+The image `50955c3b…` (2026-12-20, a `make` build of `fd80eb2` and the
+AES key-expansion edit committed after it, with a new authentication key)
+is built for a board test and not yet tested on the board. The flow routed
+its rings and latch outputs first
+([measurements](../dbg/MEASUREMENTS.md#fpga-image--2026-12-20)). It
+replaces `fbd836fa…` (2026-12-18), which was completed by hand and never
+reached the board.
 The OpenOCD and boot/detach findings are in
 [the campaign record](../dbg/BOARD_ACCEPTANCE.md).
 [The board test plan](../dbg/BOARD_TEST_PLAN.md) has the procedure. The

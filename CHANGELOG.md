@@ -6,10 +6,55 @@ yet; unreleased changes appear first, followed by merged checkpoints.
 
 ## [Unreleased]
 
+### Built — VCU118 image `50955c3b…` (2026-12-20), for a board test
+
+- A `make` build from start to end of `fd80eb2` with the two edits below
+  (the AES key expansion's round number, a comment in the island), with
+  the key of `fbd836fa…` (fingerprint `13fb308a540f01b5`). **Not yet
+  tested on the board.** It replaces `fbd836fa…`.
+- The first build with `karu_route_rosc`: the 42 ring and latch nets were
+  routed first and were unchanged at the end; lane 0's divider is at 68 %,
+  like the reference rings.
+- Timing met: setup +0.038 ns, hold +0.010 ns, pulse width +0.005 ns; all
+  22 bus-skew constraints met; no DRC errors. All six `KARU_ROSC_COUNT`
+  checks `ok`, the dividers at 68 % of their limit or less. Straps
+  `lane=0`, k at least 16, rings `0x0f`.
+- Bundle `fce3f1db…`. Details in
+  [measurements](dbg/MEASUREMENTS.md#fpga-image--2026-12-20); what to test
+  first in the [board test plan](dbg/BOARD_TEST_PLAN.md).
+
+### Changed — AES key expansion: the round number assigned in one statement (no change in behaviour)
+
+- **Why.** An ASIC equivalence check (LEC) flagged bit 3 of `rnd_s` in
+  `key_expansion` (`rtl/zvk/aes_key_expansion.v`): the block assigned
+  bits 2:0 first and bit 3 later, in each branch. Every path assigned bit
+  3 before it used it, so the report was a false positive.
+- **Change.** `rnd_s` is assigned whole before any use, with bit 3
+  inverted outside the operation's valid rounds as before (AES-256: 2 to
+  14, AES-128: 1 to 10).
+- **Tests.** A Yosys SAT proof that the old and the new module, which is
+  combinational, give the same output for every input; a mutant (the
+  AES-256 bound 14 changed to 13) fails it. Not a make target.
+  `dbg-config-matrix-test` passes (7 configurations), and Verilator's lint
+  shows only its existing `DECLFILENAME` warning. The gate (`make dbg-test`)
+  has not run with this change.
+
+### Documented — the island's ROM is a model for simulation and FPGA builds
+
+- The same LEC report noted that synthesis ignores the `initial` block that
+  fills the island ROM from `ROM_HEX`. A comment in `dbg/karudbg_island.v`
+  now says so: an ASIC must put a ROM macro with the window code at
+  `[ROM_BASE, ROM_END)` and an SRAM macro at `[SRAM_BASE, SRAM_END)`, as the
+  handoff obligations in `flow/asic/README.md` already require. A
+  `` `ifndef KARU_ASIC `` guard around the block was not added: the
+  authentication bench `tb_auth_sba_revoke` builds with `KARU_ASIC` and
+  loads `ROM_HEX`.
+
 ### Built — VCU118 image `fbd836fa…` (2026-12-18), for a board test
 
 - The sources of `a8fad76` with a new authentication key (fingerprint
-  `13fb308a540f01b5`). **Not yet tested on the board.**
+  `13fb308a540f01b5`). **Superseded by `50955c3b…` (above); never tested
+  on the board.**
 - The `make` build stopped at the routed check of the counters: lane 0's
   divider at 99 % of a limit of 80 %. The image was completed by hand from
   that build's placement, with the rings and the dividers' latch outputs
@@ -18,9 +63,8 @@ yet; unreleased changes appear first, followed by merged checkpoints.
 - Timing met: setup +0.043 ns, hold +0.011 ns, pulse width +0.005 ns; no
   DRC errors. All six `KARU_ROSC_COUNT` checks `ok`, the dividers at 68 %
   of their limit or less. Straps `lane=0`, k at least 16, rings `0x0f`.
-- Bundle `b175c9f7…`. Details in
-  [measurements](dbg/MEASUREMENTS.md#fpga-image--2026-12-18); what to test
-  first in the [board test plan](dbg/BOARD_TEST_PLAN.md).
+- Bundle `b175c9f7…`, archived on the build host. Details in
+  [measurements](dbg/MEASUREMENTS.md#fpga-image--2026-12-18).
 
 ### Changed — the image build routes the rings and their dividers' latches first
 
@@ -43,7 +87,8 @@ yet; unreleased changes appear first, followed by merged checkpoints.
 - **Tests.** A run on that checkpoint, not a make target: the check stops
   if `karu_route_rosc` did not run, passes right after it, and stops on
   three mutants (a latch output unfixed, one routed again, one missing from
-  the record). No `make` build with the change has run yet.
+  the record). The `make` build of 2026-12-20 (image `50955c3b…`, above)
+  ran both steps: all 42 routes unchanged at the end, lane 0 at 68 %.
 
 ### Fixed — two gate targets that failed on the lab host (tests only)
 
@@ -85,8 +130,8 @@ yet; unreleased changes appear first, followed by merged checkpoints.
 - **FPGA.** The wrapper `karudbg_bscan` keeps `karudbg_reset` (assert at
   once, release after two TCK edges) and already gave the transport a reset
   that includes `rst`, so its behaviour is the same. `dbg/karudbg_reset.v`
-  leaves the ASIC manifest `dbg/karudbg.f`. The VCU118 image `fbd836fa…`
-  (above) is built from these sources.
+  leaves the ASIC manifest `dbg/karudbg.f`. The VCU118 image `50955c3b…`
+  (above) is built from these sources, as was `fbd836fa…`.
 - **Tests.** New `make dbg-async-reset-test`, in the gate: asynchronous
   blocks only in the three transport files, and in the elaborated top every
   asynchronous reset pin driven by the `trst_n` port and clocked by the `tck`

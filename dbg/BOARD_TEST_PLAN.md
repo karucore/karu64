@@ -5,9 +5,9 @@ For the VCU118 debug image ([FPGA guide](../doc/fpga.md#debug-image)): the
 health tests, the burst capture, the meter and the temperature readout,
 debug authentication with SHA3-256 (algorithm `0x04`) and the SW12
 straps, and U-Boot v2026.10. **The image for the next session is
-`fbd836fa…`** (2026-12-18, the sources of `a8fad76`). It is not yet
-tested on the board, it has a new authentication key, and it was completed
-by hand from its build's own placement; what that means and what to test
+`50955c3b…`** (2026-12-20, a `make` build of `fd80eb2` and the AES
+key-expansion edit committed after it). It is not yet tested on the board
+and it has a new authentication key; what that means and what to test
 first follows the table below. The last accepted image is `20f8b265…`, the
 fallback. Its latest run is the [2026-11-23 record](BOARD_ACCEPTANCE-2026-11-23.md):
 accepted with documented exceptions (translation fails with the known
@@ -48,38 +48,42 @@ build directory was cleaned on 2026-12-18. Use the lab host's copy from the
 
 | | |
 |---|---|
-| Bitstream `_build/vcu118_ddr.bit` | SHA-256 `fbd836fa8260e41d13a47dbfce5d6d61441c3b82f693733ec76d316e258f0fbd`, 80,159,322 bytes |
-| Bundle `_build/vcu118_programming.tgz` | SHA-256 `b175c9f7c0a1fac0ee1d99344d42f4aa35418dbd101057e34a5c127efbb144c6`, mode 600: it holds the authentication key. It also has the boot-ROM record `vcu118_ddr.rom.json` |
+| Bitstream `_build/vcu118_ddr.bit` | SHA-256 `50955c3ba7bf3706410c202d06983b34bdf2e2097d6230e2eec06791fd33d5e1`, 80,159,322 bytes |
+| Bundle `_build/vcu118_programming.tgz` | SHA-256 `fce3f1db26a63d6e8cbb029e9a2fab67081a99b1ac4451e80999b61d7fead152`, mode 600: it holds the authentication key. It also has the boot-ROM record `vcu118_ddr.rom.json` |
 | Configuration | `KARU_RVA23S64`, `KARU_DBG`, `KARU_DBG_FULL`, `KARU_DBG_AUTH`, `KARU_ZKR`; 75 MHz |
-| Timing | meets 75 MHz: setup +0.043 ns, hold +0.011 ns, pulse width +0.005 ns; no DRC errors; every routed check of the six counters `ok` (the dividers at 68 % of their limit or less) |
+| Timing | meets 75 MHz: setup +0.038 ns, hold +0.010 ns, pulse width +0.005 ns; no DRC errors; every routed check of the six counters `ok` (the dividers at 68 % of their limit or less) |
 | Straps | `lane=0 kshift=0 (k at least 16) rings=0x0f` |
-| Boot ROM | `84e3beab…`: OpenSBI v1.9 `cbbbe5ce…`, U-Boot 2026.10 with the Zkr time-out patch (built 2026-12-18), device tree `784e2762…` (`rva23s64-zkr-ddr`); fu-boot and U-Boot built by `$RISCV/bin/riscv64-unknown-elf-gcc` 16.1.0 (recorded in the ROM manifest of the bundle) |
-| Island ROM | `29088972…`: algorithm `0x04`, SHA3-256 with a shared secret, **a new key**, fingerprint `13fb308a540f01b5`; nonce from `seed`, at most 2,000,000 polls per word; window of 2^30 cycles (14.3 s), and a hardware limit of 2³¹ clocks (28.6 s) behind it |
+| Boot ROM | `492bb40c…`: OpenSBI v1.9 `cbbbe5ce…`, U-Boot 2026.10 with the Zkr time-out patch (built 2026-12-20), device tree `784e2762…` (`rva23s64-zkr-ddr`); fu-boot and U-Boot built by `$RISCV/bin/riscv64-unknown-elf-gcc` 16.1.0 (recorded in the ROM manifest of the bundle) |
+| Island ROM | `29088972…`: algorithm `0x04`, SHA3-256 with a shared secret, **a new key**, fingerprint `13fb308a540f01b5` (the key of `fbd836fa…`, which never reached the board); nonce from `seed`, at most 2,000,000 polls per word; window of 2^30 cycles (14.3 s), and a hardware limit of 2³¹ clocks (28.6 s) behind it |
 | Entropy block | one lane, lane 0; the binary health tests; `mentropycfg` (`0x7C9`) reset value `0x30c0000b3c37000f`; `mentropystat` (`0x7CA`) shows the lane and the spacing floor; the meter at `0x1000_0868` |
-| Sources | karu64 `a8fad76`: the RTL, the firmware and the boot sources ([build record](MEASUREMENTS.md#fpga-image--2026-12-18)); karudeb `0a93ccc`, one README commit after `db180ff` (the device tree and OpenSBI are the same files) |
+| Sources | karu64 `fd80eb2` and the two edits committed after it, which the ROM manifest lists as uncommitted: the AES key expansion's round number (`rtl/zvk/aes_key_expansion.v`) and a comment in `dbg/karudbg_island.v` ([build record](MEASUREMENTS.md#fpga-image--2026-12-20)); karudeb `658e907`, whose changes after `0a93ccc` are the Linux build scripts and the README (the device tree and OpenSBI are the same files) |
 
 **What is new in this image**, against `20f8b265…`:
 
-- **The sources of `a8fad76`.** The conventional debug top `karudbg_top`
-  takes its TCK reset from `trst_n` alone. The board does not use that
-  top: its wrapper `karudbg_bscan` keeps its reset conditioner and behaves
-  as before. Unused signals are removed (`13d1ce7`). The entropy source,
-  the boot sources and the island ROM's sources are unchanged.
+- **The sources.** Those of `a8fad76`: the conventional debug top
+  `karudbg_top` takes its TCK reset from `trst_n` alone. The board does not
+  use that top: its wrapper `karudbg_bscan` keeps its reset conditioner and
+  behaves as before. Unused signals are removed (`13d1ce7`). After
+  `fd80eb2`, the AES key expansion assigns its round number in one
+  statement, proven equivalent to the old code for every input. The
+  entropy source, the boot sources and the island ROM's sources are
+  unchanged.
 - **A new authentication key.** Use the key file from this bundle. The
   bundle's `vcu118_auth_record.json` must give the fingerprint
   `13fb308a540f01b5`; a response made with the key of `20f8b265…` fails.
-- **How it was built.** The `make` build stopped at the routed check of
-  the counters: lane 0's divider reached 99 % of a limit of 80 %, because
-  the router took a detour on the divider's latch outputs. The image was
-  completed by hand from that build's own placement: the six rings' nets
-  and the dividers' latch outputs were routed first and fixed, then the
-  rest, with the flow's own checks and record steps. The flow now makes
-  that step itself (`karu_route_rosc`), but no `make` build of it has run,
-  so this image cannot be rebuilt from a commit; it is for this board
-  test. The entropy source's placement, constraints and straps are those
-  of `20f8b265…`. Lane 0's period in the timing model is 0.830 / 0.376 ns
-  (slow / fast) against 0.910 / 0.404 ns there, so meter counts may
-  differ a little.
+- **How it was built.** A `make` build from start to end. The flow now
+  routes the six rings' nets and the dividers' latch outputs first and
+  fixes them (`karu_route_rosc`): in the build of 2026-12-18 the router
+  took a detour on lane 0's latch outputs, and that divider reached 99 % of
+  a limit of 80 %. In this build every check of the counters is `ok`, and
+  lane 0's divider is at 68 %, like the reference rings. The entropy
+  source's placement, constraints and straps are those of `20f8b265…`.
+  Lane 0's period in the timing model is 0.830 / 0.376 ns (slow / fast)
+  against 0.910 / 0.404 ns there, so meter counts may differ a little.
+- **`fbd836fa…` is superseded.** That image of 2026-12-18 was completed by
+  hand from its build's placement and never reached the board. It has the
+  same key. Its bundle `b175c9f7…` is archived on the build host
+  (`_build/fpga_archive/2026-12-18-fbd836fa/`); do not use it.
 - **What to test first:** stage A and stage B (boot to the karudeb login
   with the entropy source off, then on), stage C and stage E (debug access
   in `OPEN`, then authentication with the new key), then stage F. Stage D,
@@ -87,7 +91,7 @@ build directory was cleaned on 2026-12-18. Use the lab host's copy from the
   sources.
 
 The figures and their evidence are in
-[measurements](MEASUREMENTS.md#fpga-image--2026-12-18). Check the bitstream
+[measurements](MEASUREMENTS.md#fpga-image--2026-12-20). Check the bitstream
 hash after the transfer; `_build/vcu118_rom_manifest.txt` in the bundle
 repeats it, with the boot command that is baked into the ROM. The bundle's
 `vcu118_auth_record.json` ties the key to this bitstream.
@@ -98,12 +102,13 @@ with `umask 077` into a directory of mode 0700, and keep the bitstream
 there:
 
 ```sh
-umask 077; mkdir -m 700 ~/karu-fbd836fa && tar -C ~/karu-fbd836fa -xzf vcu118_programming.tgz
+umask 077; mkdir -m 700 ~/karu-50955c3b && tar -C ~/karu-50955c3b -xzf vcu118_programming.tgz
 ```
 
 **Which image is on the board.** U-Boot's banner tells the images apart:
-this one prints `U-Boot 2026.10-dirty (Dec 18 2026 - 07:02:23 +0000)`, the
-fallback `20f8b265…` `(Nov 21 2026 - 16:27:09 +0000)` and the older
+this one prints `U-Boot 2026.10-dirty (Dec 20 2026 - 06:21:19 +0000)`, the
+superseded `fbd836fa…` `(Dec 18 2026 - 07:02:23 +0000)`, the fallback
+`20f8b265…` `(Nov 21 2026 - 16:27:09 +0000)` and the older
 `ddb168e1…` `(Nov 19 2026 - 22:30:01 +0000)`. With debug access,
 `mentropycfg` reads `0x30c0000b3c37000f` after reset in this image and in
 the fallback, and `0x30c7c1eb3c37000f` in `ddb168e1…`.
