@@ -183,14 +183,25 @@ module tb_auth_window #(parameter ROM_HEX = "rom.hex");
     reg [63:0] deadline_addr = 64'h2_0000;
     reg [1023:0] rom_file;
     wire [63:0] mcycle = dut.core.csr.csr_mcycle;
+    // With the island's memories behind their boundary (KARU_DBG_ISLAND_SYNC,
+    // the form an ASIC gets) the SRAM array is in the module u_sram, and the
+    // ROM is whatever the build gave it: +rom cannot replace it.
+`ifdef KARU_DBG_ISLAND_SYNC
+    wire [63:0] rom_deadline = dut.island.u_sram.sram[(deadline_addr - 64'h2_0000) >> 3];
+`else
     wire [63:0] rom_deadline = dut.island.sram[(deadline_addr - 64'h2_0000) >> 3];
+`endif
     reg window_live = 0;                           // deadline variable written this POR
     integer late_pops = 0, late_grants = 0, grants = 0;
     initial begin
 `ifndef AUTH_WINDOW_NO_SEED                        // the no-seed ROM opens no window
         if (!$value$plusargs("deadline_addr=%h", deadline_addr)) $fatal(1, "+deadline_addr required");
 `endif
+`ifdef KARU_DBG_ISLAND_SYNC
+        if ($value$plusargs("rom=%s", rom_file)) $fatal(1, "+rom needs the island's memory model");
+`else
         if ($value$plusargs("rom=%s", rom_file)) begin #1; $readmemh(rom_file, dut.island.rom); end
+`endif
     end
     always @(posedge clk) if (!rst && window_live) begin
         if (dut.auth.rom_pop && mcycle >= rom_deadline + SLACK) late_pops <= late_pops + 1;
@@ -421,13 +432,15 @@ module tb_auth_window #(parameter ROM_HEX = "rom.hex");
             check(idle_last < window_end + SLACK, "no poll of seed after the deadline");
             limit_end = (trng_tries + 1) * poll_max;   // clocks that the polls of the per-word limit take, at most
             $display("seed %s forever: %0d polls of %0d to %0d clocks, the last %0d clocks before the deadline; TRNG_TRIES %0d",
-                     opst == 0 ? "BIST" : "WAIT", idle_polls, poll_min, poll_max, window_end - idle_last, trng_tries);
+                     opst == 0 ? "BIST" : "WAIT", idle_polls, poll_min, poll_max, $signed(window_end - idle_last), trng_tries);
             if (trng_tries != 0 && limit_end + 2000 < 400000) begin
                 check(idle_polls == trng_tries + 1, $sformatf("the per-word limit ended the wait: %0d polls, TRNG_TRIES + 1 is %0d", idle_polls, trng_tries + 1));
                 check(window_end - idle_last > 64'd2000, "and it ended well before the window did");
             end else begin
                 check(trng_tries == 0 || idle_polls <= trng_tries, "the per-word limit is beyond this window: fewer polls than it allows");
-                check(window_end - idle_last <= 2 * poll_max, "the deadline ended the wait: the ROM polled until its window was over");
+                // The last poll may start after the deadline, by less than
+                // SLACK (checked above): the ROM looks at the clock, then polls.
+                check($signed(window_end - idle_last) <= 2 * poll_max, "the deadline ended the wait: the ROM polled until its window was over");
             end
             repeat (200) @(negedge clk);
             check(dut.auth.boot_done_q, "the window is closed in hardware");

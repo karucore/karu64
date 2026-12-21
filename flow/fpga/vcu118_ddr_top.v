@@ -62,7 +62,8 @@ module vcu118_ddr_top (
 	input  wire			btn_rst_i,
 	input  wire	[4:0]	btn_i,
 	//	GPIO DIP switch SW12, positions 1..4 (on = 1). They are straps, read
-	//	at power-on reset, and all off is the plain configuration:
+	//	at power-on reset, each ORed with a soft switch in the bitstream
+	//	(g_strap_sw below), and all off is the plain configuration:
 	//	  [1:0]	debug lifecycle: 00 OPEN (debugger usable as before),
 	//			01 AUTH (authenticate first), 1x DISABLED     (KARU_DBG_AUTH)
 	//	  [2]	hold the hart in reset until a debugger asks   (KARU_DBG_AUTH)
@@ -352,9 +353,28 @@ module vcu118_ddr_top (
 		dip_meta <= dip_i;
 		dip_q    <= dip_meta;
 	end
-	wire [1:0]	strap_lc      = dip_q[1:0];
-	wire		strap_hold    = dip_q[2];
-	wire		strap_entropy = !dip_q[3];
+	//	Soft switches: one constant per switch position, held in a look-up
+	//	table (karu_softstrap.v) and ORed with the switch. They are built 0,
+	//	so the image behaves as its switches say. A strap variant of the
+	//	image (strap_variant.tcl, STRAP_SW) has a switch setting built in:
+	//	a board test selects the setting by programming that variant, and
+	//	SW12 stays all off. A soft switch only adds to SW12: OPEN becomes
+	//	AUTH or DISABLED, the hold and "entropy source off" are set. It
+	//	takes no switch back, so a switch that is on holds for every
+	//	variant. The cells are found by the name g_strap_sw; bit i is
+	//	position i+1.
+	wire [3:0]	sw_soft;
+	genvar gsw;
+	generate
+		for (gsw = 0; gsw < 4; gsw = gsw + 1) begin : g_strap_sw
+			karu_softstrap #(.SIM(0), .VALUE(1'b0)) s (.o(sw_soft[gsw]));
+		end
+	endgenerate
+	wire [3:0]	sw;
+	assign		sw            = dip_q | sw_soft;
+	wire [1:0]	strap_lc      = sw[1:0];
+	wire		strap_hold    = sw[2];
+	wire		strap_entropy = !sw[3];
 
 	//	===== Zkr: the entropy source behind seed, mnoise and mentropycfg =====
 	//	It resets with the hart, so a reboot runs its start-up test again.

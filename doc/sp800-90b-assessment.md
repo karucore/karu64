@@ -232,7 +232,7 @@ eight captures) and the burst captures of the same session
 | Conditioning | **None in hardware.** Sixteen consecutive samples are packed into a `seed` word, the first in bit 15; no bit is combined with another. Conditioning is the consuming software's ([§6](#6-software-post-processing)) | `rtl/karu_entropy.v` |
 | Output | `seed` CSR (`0x015`): `OPST` (`BIST`, `WAIT`, `ES16`, `DEAD`) and 16 bits in `ES16`; words buffered (8) and released four at a time; each word is wiped as it is read. `seed` is the only way out | `rtl/karu_entropy.v`; [`rtl/karu_csr.v`](../rtl/karu_csr.v) (access rules) |
 | Test interfaces | `mnoise` (`0x7C8`, GetNoise: the raw kept samples of all four lanes), the burst capture and the meter of ring counts; all in test mode only, during which `seed` reports `BIST`. `mentropycfg` (`0x7C9`): k, the two cutoffs, the strike number, the clean-sample count and a lock. `mentropystat` (`0x7CA`): the tests' state | `rtl/karu_entropy.v`, [`flow/fpga/karu_noise_burst.v`](../flow/fpga/karu_noise_burst.v), [`flow/fpga/karu_rosc_meter.v`](../flow/fpga/karu_rosc_meter.v) |
-| Enable | Platform strap (SW12 position 4 on the VCU118): on holds the source off and `seed` in `BIST` | [`flow/fpga/karu_entropy_src.v`](../flow/fpga/karu_entropy_src.v) |
+| Enable | Platform strap (SW12 position 4 on the VCU118, ORed in the sources with a soft switch in the bitstream): on holds the source off and `seed` in `BIST` | [`flow/fpga/karu_entropy_src.v`](../flow/fpga/karu_entropy_src.v) |
 
 [The FPGA guide](fpga.md#the-ddr4-soc-linux-target) describes the
 hardware in full.

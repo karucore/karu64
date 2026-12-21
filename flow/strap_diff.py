@@ -42,8 +42,19 @@
 #     frame of five bitstreams that Vivado wrote (215,460 frames each,
 #     2026-11-21). (Turning all 16 bits of a part leaves the check bits as
 #     they were; turning 8 does not.)
+#   - tables may lie side by side in the same frames. The differing bytes
+#     are taken as columns (one byte place in four consecutive frames, turned
+#     the same way), and columns as tables from the left: two side by side,
+#     turned the same way, are a whole table, one left over is half a table;
 #   - as many such tables as the conversion changed strap bits, and no other
-#     difference in any frame data;
+#     difference in any frame data. One case has fewer tables than straps:
+#     two straps that the tool placed in the two halves of one look-up table
+#     and that turn the same way look like one whole table. The conversion's
+#     log names the site of each changed strap (KARU_STRAP_CELL lines, the
+#     cell's LOC and BEL); for each such pair in it the count may be one
+#     less, and for nothing else. What the bitstream alone cannot tell apart
+#     is refused: two half tables of different sites side by side, turned
+#     the same way, are counted as one table, and the count then fails;
 #   - a differing CRC word only in a stream whose frame data differs, behind
 #     it, and at least one there;
 #   - no difference anywhere else: not in a packet header, not in any other
@@ -52,7 +63,7 @@
 # the record ties log, checkpoint and bitstreams together by their hashes.
 #
 # Usage:
-#   strap_diff.py compare BASE.bit VARIANT.bit --straps N
+#   strap_diff.py compare BASE.bit VARIANT.bit --straps N [--shared K]
 #   strap_diff.py same IMAGE.bit BASE.bit
 #   strap_diff.py record --image I.bit --base B.bit --variant V.bit --checkpoint C.dcp
 #                        --log L.log --out V.strap.json [--rom-record R.json] [--remove-base]
@@ -215,9 +226,10 @@ def same(image, base):
           f"{', '.join(differ) or 'nothing'}")
     return True
 
-def compare(base, variant, straps):
+def compare(base, variant, straps, shared=0):
     """Base against variant: only whole or half strap tables in frame data, the check bits of their frames,
-    and the CRC words behind them."""
+    and the CRC words behind them. straps: the strap bits the conversion changed; shared: how many pairs of
+    them it placed in one look-up table and turned the same way."""
     x, y = read(base), read(variant)
     tables, checked = [], 0
     try:
@@ -259,21 +271,28 @@ def compare(base, variant, straps):
                         raise Refuse(f"frame data differs at byte {q} in something other than whole bytes turned")
                     else:
                         data[(frame, at)] = x[q] == 0
-            done, touched = set(), set()
+            # a column: one byte place in four consecutive frames, the four bytes turned the same way
+            done, touched, columns = set(), set(), {}
             for (frame, at) in sorted(data):
                 if (frame, at) in done:
                     continue
-                # a part: one byte, or two side by side, turned the same way; four of them in consecutive frames
-                width = 2 if (frame, at + 1) in data and (frame, at + 1) not in done else 1
-                cells = [(frame + i, at + j) for i in range(4) for j in range(width)]
+                cells = [(frame + i, at) for i in range(4)]
                 if not all(c in data and c not in done for c in cells) or len({data[c] for c in cells}) != 1:
                     raise Refuse(f"frame data at byte {k[4] + frame * FRAME + at}: not four parts of one table in consecutive frames, turned the same way")
-                if (frame, at + width) in data and (frame, at + width) not in done and width == 2:
-                    raise Refuse(f"frame data at byte {k[4] + frame * FRAME + at}: more than 16 bits side by side")
                 done.update(cells)
                 touched.update(frame + i for i in range(4))
-                tables.append(dict(fdri_at=k[4], frame=frame, byte_in_frame=at, bits_per_frame=8 * width, depth=k[5],
-                                   to_ones=data[cells[0]]))
+                columns[(frame, at)] = data[cells[0]]
+            # tables, from the left: two columns side by side in the same frames, turned the same way, are a
+            # whole table; a column that is left over is half a table. Tables may lie side by side. Taken
+            # this way the columns give the fewest tables they can be.
+            taken = set()
+            for (frame, at) in sorted(columns):
+                if (frame, at) in taken:
+                    continue
+                whole = columns.get((frame, at + 1)) == columns[(frame, at)] and (frame, at + 1) not in taken
+                taken.update([(frame, at), (frame, at + 1)] if whole else [(frame, at)])
+                tables.append(dict(fdri_at=k[4], frame=frame, byte_in_frame=at, bits_per_frame=16 if whole else 8, depth=k[5],
+                                   to_ones=columns[(frame, at)]))
             if check_frames - touched:
                 raise Refuse(f"the check bits of frame {min(check_frames - touched)} differ, and nothing else in that frame does")
             for frame in sorted(touched):
@@ -285,8 +304,17 @@ def compare(base, variant, straps):
                     if held != given:
                         raise Refuse(f"the check bits of frame {frame} (byte {at}) in the {name} are {held:012x}, its contents give {given:012x}")
                 checked += 1
-        if len(tables) != straps:
-            raise Refuse(f"{len(tables)} tables changed, the conversion changed {straps} strap bits")
+        # One strap is one table. Two straps that the tool put into the two halves of one look-up table,
+        # turned the same way, are one whole table: the conversion's log says where each changed strap is
+        # placed, and "shared" is the number of such pairs in it. The count is exact either way: one table
+        # for each strap, one less for each pair, and a whole table for each pair.
+        pairs = f", {shared} pair{'s' if shared != 1 else ''} of them placed in one table" if shared else ""
+        if len(tables) != straps - shared:
+            raise Refuse(f"{len(tables)} tables changed, the conversion changed {straps} strap bits{pairs}")
+        whole = sum(1 for t in tables if t["bits_per_frame"] == 16)
+        if whole < shared:
+            raise Refuse(f"{whole} whole tables changed, the conversion changed {straps} strap bits{pairs}: "
+                         "a pair turns a whole table")
         # a CRC word may differ only behind differing frame data of its own stream, and one must
         def stream_of(k):
             """The sync that opens the packet's stream."""
@@ -314,28 +342,45 @@ def compare(base, variant, straps):
 def straps_of(log):
     """From the conversion's log: the straps as built and as written, and the number changed."""
     text = open(log, errors="replace").read()
-    lines = re.findall(r"^KARU_STRAP lane=(\d+) kshift=(\d+) \(k at least \d+\) rings=0x([0-9a-f]+)$", text, re.M)
+    lines = re.findall(r"^KARU_STRAP lane=(\d+) kshift=(\d+) \(k at least \d+\) rings=0x([0-9a-f]+) sw=([01]{4})$", text, re.M)
     changed = re.findall(r"^KARU_STRAP_CHANGED (\d+)$", text, re.M)
-    done = re.findall(r"^KARU_STRAP_VARIANT (\S+) lane=(\d+) kshift=(\d+) rings=0x([0-9a-f]+) from (\S+)$", text, re.M)
+    done = re.findall(r"^KARU_STRAP_VARIANT (\S+) lane=(\d+) kshift=(\d+) rings=0x([0-9a-f]+) sw=([01]{4}) from (\S+)$", text, re.M)
     if len(lines) != 2 or len(changed) != 1 or len(done) != 1:
         raise SystemExit(f"STRAP_RECORD FAIL: {log} is not the log of one complete conversion "
                          f"({len(lines)} KARU_STRAP lines, {len(changed)} KARU_STRAP_CHANGED, {len(done)} KARU_STRAP_VARIANT)")
-    fmt = lambda t: dict(lane=int(t[0]), kshift=int(t[1]), rings=int(t[2], 16))
+    # sw: the soft switches as the log writes them, a digit for each of SW12's
+    # positions 1 2 3 4 (1 = on). It stays a string, so that a record reads
+    # like the switch setting it stands for.
+    fmt = lambda t: dict(lane=int(t[0]), kshift=int(t[1]), rings=int(t[2], 16), sw=t[3])
     built, written = fmt(lines[0]), fmt(lines[1])
-    if fmt(done[0][1:4]) != written:
+    if fmt(done[0][1:5]) != written:
         raise SystemExit("STRAP_RECORD FAIL: the log's last line does not name the straps it wrote")
-    bits = sum(bin(built[k] ^ written[k]).count("1") for k in built)
+    bits = (sum(bin(built[k] ^ written[k]).count("1") for k in ("lane", "kshift", "rings"))
+            + sum(x != y for x, y in zip(built["sw"], written["sw"])))
     if bits != int(changed[0]) or bits == 0:
         raise SystemExit(f"STRAP_RECORD FAIL: the log counts {changed[0]} changed strap bits, its values differ in {bits}")
     if not (written["rings"] >> written["lane"]) & 1:
         raise SystemExit("STRAP_RECORD FAIL: the lane of the variant is not among its running rings")
-    return built, written, bits
+    # Where the conversion placed each changed strap, if its log says: "name[i] to=v loc=SLICE_XnYm
+    # bel=SLICEL.A6LUT". Two changed straps in the 5LUT and the 6LUT of one site, turned the same way,
+    # are one whole table in the bitstream. A line that does not name such a place counts for nothing.
+    cells = re.findall(r"^KARU_STRAP_CELL (\S+) to=([01]) loc=(\S+) bel=(\S+)$", text, re.M)
+    if len(cells) > bits or len({c[0] for c in cells}) != len(cells):
+        raise SystemExit(f"STRAP_RECORD FAIL: the log places {len(cells)} straps, some twice or more than the {bits} it changed")
+    sites = {}
+    for name, to, loc, bel in cells:
+        m = re.search(r"(?:^|\.)([A-H])([56])LUT$", bel)
+        if m:
+            sites.setdefault((loc, m.group(1)), []).append((m.group(2), to))
+    shared = sum(1 for v in sites.values() if len(v) == 2 and v[0][0] != v[1][0] and v[0][1] == v[1][1])
+    return built, written, bits, shared
 
 def main():
     ap = argparse.ArgumentParser(description="Check and record a strap variant of a VCU118 image (see the head of this file).",
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="mode", required=True)
     p = sub.add_parser("compare"); p.add_argument("base"); p.add_argument("variant"); p.add_argument("--straps", type=int, required=True)
+    p.add_argument("--shared", type=int, default=0, help="pairs of the changed straps placed in one look-up table and turned the same way")
     p = sub.add_parser("same"); p.add_argument("image"); p.add_argument("base")
     p = sub.add_parser("packets"); p.add_argument("file")
     p = sub.add_parser("record")
@@ -348,7 +393,7 @@ def main():
         p.add_argument("--" + name, required=True)
     a = ap.parse_args()
     if a.mode == "compare":
-        return 0 if compare(a.base, a.variant, a.straps)[0] else 1
+        return 0 if compare(a.base, a.variant, a.straps, a.shared)[0] else 1
     if a.mode == "same":
         return 0 if same(a.image, a.base) else 1
     if a.mode == "packets":
@@ -364,21 +409,23 @@ def main():
             return 1
         return 0
     if a.mode == "record":
-        built, written, bits = straps_of(a.log)
+        built, written, bits, shared = straps_of(a.log)
         if not same(a.image, a.base):
             return 1
-        ok, tables = compare(a.base, a.variant, bits)
+        ok, tables = compare(a.base, a.variant, bits, shared)
         if not ok:
             return 1
-        rec = dict(format="karu64-strap-variant-2", utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        rec = dict(format="karu64-strap-variant-3", utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                    image=dict(file=os.path.basename(a.image), sha256=sha(a.image)),
                    checkpoint=dict(file=os.path.basename(a.checkpoint), sha256=sha(a.checkpoint)),
                    variant=dict(file=os.path.basename(a.variant), sha256=sha(a.variant)),
                    log=dict(file=os.path.basename(a.log), sha256=sha(a.log)),
                    straps_as_built=built, straps_as_written=written, strap_bits_changed=bits,
+                   strap_pairs_in_one_table=shared,
                    tables=tables, bytes=os.path.getsize(a.variant),
                    checks=["image and base: the same part and the same payload, byte for byte",
-                           "base and variant: the same packets; frame data differs in the changed straps' tables and the check bits of their frames only; CRC words behind them"])
+                           "base and variant: the same packets; frame data differs in the changed straps' tables and the check bits of their frames only; CRC words behind them",
+                           "exactly as many tables as changed strap bits, less one for each pair of them that the log places in one table; a whole table for each such pair"])
         if a.rom_record:
             rec["rom_record"] = dict(file=os.path.basename(a.rom_record), sha256=sha(a.rom_record))
         tmp = a.out + ".tmp"
@@ -388,7 +435,7 @@ def main():
         if a.remove_base:
             os.remove(a.base)
         print(f"STRAP_RECORD ok: {a.out}: variant {rec['variant']['sha256'][:16]}… of image {rec['image']['sha256'][:16]}…, "
-              f"lane={written['lane']} kshift={written['kshift']} rings={written['rings']:#04x}")
+              f"lane={written['lane']} kshift={written['kshift']} rings={written['rings']:#04x} sw={written['sw']}")
         return 0
     try:
         rec = json.load(open(a.record))
@@ -396,13 +443,13 @@ def main():
         print(f"STRAP_RECORD FAIL: no usable record {a.record}: {e}")
         return 1
     bad = [name for name, path in (("image", a.image), ("variant", a.variant)) if sha(path) != rec.get(name, {}).get("sha256")]
-    if rec.get("format") != "karu64-strap-variant-2" or bad:
+    if rec.get("format") != "karu64-strap-variant-3" or bad:
         print(f"STRAP_RECORD FAIL: {a.record} does not describe {' and '.join(bad) or 'a variant'}: "
               "the variant was not made from this image by the recorded conversion")
         return 1
     w = rec["straps_as_written"]
     print(f"STRAP_RECORD ok: {os.path.basename(a.variant)} is the recorded variant of {os.path.basename(a.image)}: "
-          f"lane={w['lane']} kshift={w['kshift']} rings={w['rings']:#04x}")
+          f"lane={w['lane']} kshift={w['kshift']} rings={w['rings']:#04x} sw={w['sw']}")
     return 0
 
 if __name__ == "__main__":

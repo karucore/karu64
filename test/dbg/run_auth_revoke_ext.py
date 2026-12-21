@@ -175,7 +175,9 @@ class Job:
     def defines_all(self):
         defs = BASE_DEFINES + self.defines
         if self.sim == 'iverilog':
-            defs = defs + ['-DKARU_ASIC']
+            # KARU_ASIC for the four-state core; the island keeps its memory
+            # model, with the ROM stub read from ROM_HEX.
+            defs = defs + ['-DKARU_ASIC', '-DKARU_DBG_ISLAND_MODEL']
         if self.xbar:
             defs = defs + ['-DSIM_TB', '-DAUTH_REVOKE_XBAR']
         if self.jtag:

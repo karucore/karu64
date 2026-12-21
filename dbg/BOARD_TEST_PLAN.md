@@ -4,11 +4,12 @@ For the VCU118 debug image ([FPGA guide](../doc/fpga.md#debug-image)): the
 2 MiB boot ROM, the Zkr entropy source (one ring for `seed`) with its
 health tests, the burst capture, the meter and the temperature readout,
 debug authentication with SHA3-256 (algorithm `0x04`) and the SW12
-straps, and U-Boot v2026.10. **The image for the next session is
-`50955c3b…`** (2026-12-20, a `make` build of `fd80eb2` and the AES
-key-expansion edit committed after it). It is not yet tested on the board
-and it has a new authentication key; what that means and what to test
-first follows the table below. The last accepted image is `20f8b265…`, the
+straps, and U-Boot v2026.10. **The current image is `50955c3b…`**
+(2026-12-20, a `make` build of `fd80eb2` and the AES key-expansion edit
+committed after it). It passed stages B, C, D, G and F on 2026-12-21 with
+SW12 all off ([record](BOARD_ACCEPTANCE-2026-12-21.md)); stages A and E
+were not run, so no session has authenticated with its new key. What that
+means and what is left to test follows the table below. The last accepted image is `20f8b265…`, the
 fallback. Its latest run is the [2026-11-23 record](BOARD_ACCEPTANCE-2026-11-23.md):
 accepted with documented exceptions (translation fails with the known
 pristine-OpenOCD walker results). Ask for the CPU reset button by its label
@@ -24,11 +25,16 @@ are those of the current sources and need an image with the one-ring
 block. On the older image `ddb168e1…`, which has the four-lane block,
 stages D and G need the scripts and fixtures of commit `ace91d5`.
 
-**The SW12 switches are hard to reach.** Change them as rarely as possible:
-group the cases by switch setting, change one switch per step, and use JTAG
-reconfiguration (a full power-on, straps sampled again) or the software
-reset (hart, peripherals and entropy source; not the authentication block)
-instead of the CPU reset button where the test allows.
+**The SW12 switches are hard to reach.** An image with soft switches
+needs no switch change: each setting is a strap variant of the image, and
+the test programs the variant (section 3). `50955c3b…` has no soft
+switches. On it, and on any image without them, change SW12 as rarely as
+possible: group the cases by switch setting, change one switch per step,
+and use JTAG reconfiguration (a full power-on, straps sampled again) or
+the software reset (hart, peripherals and entropy source; not the
+authentication block) instead of the CPU reset button where the test
+allows. The cases that need position 4 on (stage A, `open` and
+`entropy-off`) are left out on such an image.
 
 **Keep one process on the console port.** A boot froze once when one host
 process released the serial port and another reopened it while the kernel
@@ -54,7 +60,7 @@ build directory was cleaned on 2026-12-18. Use the lab host's copy from the
 | Timing | meets 75 MHz: setup +0.038 ns, hold +0.010 ns, pulse width +0.005 ns; no DRC errors; every routed check of the six counters `ok` (the dividers at 68 % of their limit or less) |
 | Straps | `lane=0 kshift=0 (k at least 16) rings=0x0f` |
 | Boot ROM | `492bb40c…`: OpenSBI v1.9 `cbbbe5ce…`, U-Boot 2026.10 with the Zkr time-out patch (built 2026-12-20), device tree `784e2762…` (`rva23s64-zkr-ddr`); fu-boot and U-Boot built by `$RISCV/bin/riscv64-unknown-elf-gcc` 16.1.0 (recorded in the ROM manifest of the bundle) |
-| Island ROM | `29088972…`: algorithm `0x04`, SHA3-256 with a shared secret, **a new key**, fingerprint `13fb308a540f01b5` (the key of `fbd836fa…`, which never reached the board); nonce from `seed`, at most 2,000,000 polls per word; window of 2^30 cycles (14.3 s), and a hardware limit of 2³¹ clocks (28.6 s) behind it |
+| Island ROM | `29088972…`: algorithm `0x04`, SHA3-256 with a shared secret, **a new key**, fingerprint `13fb308a540f01b5` (also the key of `fbd836fa…`; no board session has authenticated with it yet); nonce from `seed`, at most 2,000,000 polls per word; window of 2^30 cycles (14.3 s), and a hardware limit of 2³¹ clocks (28.6 s) behind it |
 | Entropy block | one lane, lane 0; the binary health tests; `mentropycfg` (`0x7C9`) reset value `0x30c0000b3c37000f`; `mentropystat` (`0x7CA`) shows the lane and the spacing floor; the meter at `0x1000_0868` |
 | Sources | karu64 `fd80eb2` and the two edits committed after it, which the ROM manifest lists as uncommitted: the AES key expansion's round number (`rtl/zvk/aes_key_expansion.v`) and a comment in `dbg/karudbg_island.v` ([build record](MEASUREMENTS.md#fpga-image--2026-12-20)); karudeb `658e907`, whose changes after `0a93ccc` are the Linux build scripts and the README (the device tree and OpenSBI are the same files) |
 
@@ -81,14 +87,14 @@ build directory was cleaned on 2026-12-18. Use the lab host's copy from the
   Lane 0's period in the timing model is 0.830 / 0.376 ns (slow / fast)
   against 0.910 / 0.404 ns there, so meter counts may differ a little.
 - **`fbd836fa…` is superseded.** That image of 2026-12-18 was completed by
-  hand from its build's placement and never reached the board. It has the
-  same key. Its bundle `b175c9f7…` is archived on the build host
+  hand from its build's placement. It was programmed once, on 2026-12-18,
+  and booted Linux (`linux_zkr.py` 3 of 3); nothing else was run on it. It
+  has the same key. Its bundle `b175c9f7…` is archived on the build host
   (`_build/fpga_archive/2026-12-18-fbd836fa/`); do not use it.
-- **What to test first:** stage A and stage B (boot to the karudeb login
-  with the entropy source off, then on), stage C and stage E (debug access
-  in `OPEN`, then authentication with the new key), then stage F. Stage D,
-  stage G and section 7 as time allows, with the scripts of the current
-  sources.
+- **What is left to test:** stage E (authentication with the new key)
+  and stage A (boot to the karudeb login with the entropy source off).
+  Both need switch settings; on this image that means SW12 changes, on an
+  image with soft switches the strap variants of section 3.
 
 The figures and their evidence are in
 [measurements](MEASUREMENTS.md#fpga-image--2026-12-20). Check the bitstream
@@ -170,18 +176,68 @@ board is the CPU reset button or reconfiguration.
 With positions 1 and 3 on the hart does not run until a debugger sends a
 request. That is the hold, not a hang.
 
+**Soft switches: a setting without touching SW12.** An image built from
+the current sources has a soft switch for each position, a constant in the
+bitstream that is ORed with the switch
+([FPGA guide](../doc/fpga.md#the-ddr4-soc-linux-target)). Its build log
+has `sw=0000` in the `KARU_STRAP` line; an image whose line has no `sw=`
+field, like `50955c3b…`, has none. With SW12 all off, a strap variant of
+the image stands for a switch setting:
+
+| Variant (`STRAP_SW`) | As SW12 | For |
+|---|---|---|
+| the image itself | all off | stages B, C, D, G and F |
+| `0001` | off, off, off, on | stage A; `open` |
+| `1010` | on, off, on, off | `locked`, `authenticate`, `reboot`, `fresh-nonce`, `wrong-response`, `replay`, `expiry` |
+| `1000` | on, off, off, off | `no-hold`, `reboot-locked` |
+| `1011` | on, off, on, on | `entropy-off` |
+| `1100` | on, on, off, off | `disabled` |
+
+1. **On the build host,** after the image build: `make
+   vcu118-switch-variants` writes the five variants
+   `_build/vcu118_ddr-sw<digits>.bit`, each with its record and its bundle
+   `_build/vcu118_programming-sw<digits>.tgz` (the steps of 7.6, once per
+   setting). The key, the island ROM and the boot ROM are the image's, so
+   one key file serves all of them. Each bundle holds the key: handle it
+   like the image's.
+2. **On the board host,** unpack the bundles beside the image's and check
+   each bitstream's hash. Where a case says "set the switches and give the
+   power-on", program the variant instead:
+   `KARU_BITFILE=vcu118_ddr-sw1010.bit flow/with_vivado.sh make prog_vcu118_ddr`.
+   Programming is the power-on. A case that takes no power-on of its own
+   runs on the variant that is already there.
+3. **Afterwards program the image itself.** A variant with positions 1
+   and 3 holds the hart until a debugger asks, so a board left on `1010`
+   or `1011` shows nothing on the UART at its next power-on.
+
+A soft switch only adds to SW12: leave SW12 all off, or the setting is the
+variant's and the switches' together. Each case first reads what the Debug
+Module shows (the lifecycle, the grant and the state of the window) and
+stops if that is not what it needs. That shows positions 1 and 2 directly
+and position 3 by the window's state, held or not. Position 4 is not read
+back: the cases that need it see it in what the entropy source does (no
+challenge in `entropy-off`, `seed` staying in `BIST` in `open`). None of
+this tells whether SW12 or the variant made the setting. The flow that
+writes a variant has run on a small real design only (7.6), and no variant
+has been programmed into a board: at the first use, record the logs, and
+if a variant cannot be made or does not behave, the image itself still
+takes its setting from SW12.
+
 ## 4. Order of work
 
 Stop at the first stage that fails and use section 5. With the switches all
 off, stages B, C, D, G and F run without a switch change; A and E need
-them. A session usually runs B first, then C, D and G from one OpenOCD,
-then F, and groups A and E by switch setting.
+other settings: a strap variant each on an image with soft switches
+(section 3), SW12 otherwise. A session usually runs B first, then C, D
+and G from one OpenOCD, then F, and groups A and E by setting.
 
 ### Stage A: boot with the entropy source off
 
-1. Serve the files of section 2. Set SW12 to off, off, off, **on**.
-2. Program the bitstream (or press `CPU_RESET`) and capture the UART from
-   the first character.
+1. Serve the files of section 2. The setting is off, off, off, **on**:
+   variant `0001`, or SW12.
+2. Program the bitstream, which is the variant if the setting comes from
+   one (or press `CPU_RESET`), and capture the UART from the first
+   character.
 3. Expect, in order: the fu-boot banner and "copying boot chain from ROM",
    `OpenSBI v1.9` with `zkr` in "Boot HART ISA Extensions" and
    "Platform Reboot Device : syscon-reboot", U-Boot 2026.10, which prints
@@ -194,7 +250,7 @@ then F, and groups A and E by switch setting.
 
 ### Stage B: the same with the entropy source on
 
-1. SW12 all off; reset.
+1. SW12 all off and the image itself, not a variant; reset.
 2. The same console sequence, without "No RNG device": U-Boot puts a
    `kaslr-seed` into the device tree it hands to Linux (`/chosen`). Then
    `linux_zkr.py` again.
@@ -270,9 +326,9 @@ of cases with the switch positions and what must be seen. A case runs
 from a fresh `openocd -f test/dbg/board/auth-server.cfg` (start it anew for
 every case; it does not reset the board), then
 `KARU_BOARD_AUTH_CASE=<case> python3 test/dbg/board/auth_phase.py`. Before
-most cases, set the switches and give the power-on (`CPU_RESET`, or a JTAG
-reconfiguration of the same bitstream). Three cases take no power-on of
-their own:
+most cases, give the setting and the power-on: program the setting's
+variant (section 3), or set SW12 and press `CPU_RESET` or reconfigure the
+same bitstream by JTAG. Three cases take no power-on of their own:
 
 - `authenticate` may follow `locked` on the same power-on, which leaves the
   window unused;
@@ -280,21 +336,24 @@ their own:
   is up: a power-on would clear the grant it checks;
 - `reboot-locked` runs in the power cycle of `no-hold`, once Linux is up.
 
-Each case first checks from the Debug Module that the switches are what it
-needs and says so if they are not. Keep one artifact directory for the
+Each case first checks from the Debug Module that the lifecycle, the grant
+and the window's state are what it needs and says so if they are not
+(section 3 has what that shows of the setting). Keep one artifact directory for the
 series: `replay` and `fresh-nonce` use the challenges recorded by earlier
 cases.
 
-Grouped by switch setting:
+Grouped by setting, with the variant of section 3 in brackets:
 
-1. off, off, off, on: `open`, the strap read-back (lifecycle and hold bits
+1. off, off, off, on (`0001`): `open`, the strap read-back (lifecycle and hold bits
    of `mdbgauth`, and `seed` staying in `BIST` with the source off);
-2. on, off, on, on: `entropy-off`;
-3. on, off, on, off: `locked` and `authenticate` on one power-on, then
+2. on, off, on, on (`1011`): `entropy-off`;
+3. on, off, on, off (`1010`): `locked` and `authenticate` on one power-on, then
    `reboot` with Linux up; then `fresh-nonce`, `wrong-response`, `replay`
    and `expiry`, each on its own power-on;
-4. on, off, off, off: `no-hold`, then `reboot-locked` with Linux up;
-5. on, on, off, off: `disabled`; then all off.
+4. on, off, off, off (`1000`): `no-hold`, then `reboot-locked` with Linux
+   up;
+5. on, on, off, off (`1100`): `disabled`; then all off, which with
+   variants is the image itself.
 
 What to expect: a challenge at least 59.4 ms after the power-on (the
 entropy source's start-up test and its first words; about 238 ms with a
@@ -306,8 +365,8 @@ the bundle, so it keeps out no one who has either. The same client and
 OpenOCD are rehearsed against the simulated target
 (`make dbg-board-auth-rehearsal-test`, `make
 dbg-board-auth-sha3-rehearsal-test`); not rehearsable are the BSCAN
-transport with a locked target, the switches, the power-on, and the cases
-that need Linux.
+transport with a locked target, the switches and the soft switches, the
+power-on, and the cases that need Linux.
 
 ### Stage F: Linux acceptance
 
@@ -319,14 +378,14 @@ by design; the acceptance does not depend on Zkr inside a guest.
 
 | Symptom | First thing to try | What it tells |
 |---|---|---|
-| Nothing on the UART after programming | Check SW12 positions 1 to 3 are off; reset | With 1 and 3 on the hart is held by design |
+| Nothing on the UART after programming | Check that the bitstream programmed is the image, not a variant with positions 1 and 3 (`1010`, `1011`), and that SW12 positions 1 to 3 are off; reset | With 1 and 3 on the hart is held by design |
 | No fu-boot banner with SW12 all off | Program the fallback `20f8b265…` | The island ROM hand-over, the 2 MiB ROM or the RTL is at fault; there is no switch that bypasses them |
-| Stops in or after OpenSBI | Position 4 on, reset | If it then boots, the entropy path is involved |
+| Stops in or after OpenSBI | Position 4 on (variant `0001`, or SW12), reset | If it then boots, the entropy path is involved |
 | U-Boot hangs after "Net:" or before "Starting kernel" | Note position 4. A hang only with it on means the Zkr driver waits without bound (a ROM built without the patch) | With it off, something else: program the fallback |
 | Linux stops early | Serve the plain `c477784a…` tree (and run `linux_zkr.py` with `KARU_BOARD_ZKR=0`) | If it then boots, Linux's use of `seed` is involved |
 | The console stops during a boot | Read GPIO LED 3 before any reset; then check that one host process holds the port | See the console practice above |
 | `seed` is `DEAD` (U-Boot "No RNG device" with switch 4 **off**, no challenge in `authenticate`) | Read `mentropystat` first (below) | The start-up test failed, or a third running failure |
-| Debugger cannot attach | SW12 positions 1 and 2 off, reset | `OPEN` must behave as an image without authentication |
+| Debugger cannot attach | The image itself programmed, SW12 positions 1 and 2 off, reset | `OPEN` must behave as an image without authentication |
 | Harness refuses to start | Read its message: fixture or image kind does not match | `KARU_BOARD_IMAGE` and the fixture must be for the same map |
 | Burst phase: "no capture block in this image" | The image predates the capture block | |
 | Burst phase: payload status `ABORTED` or `TIMEOUT` | Note it and repeat once; keep the console and the artifact directory | The source was off during a burst, or a burst did not complete |
@@ -367,9 +426,10 @@ and the harness kind `rom2m`.
 - The capture and restart files and their JSON sidecars, with the
   conditions of each run.
 - Every `mentropystat` reading, with the time since the last reset.
-- The SW12 positions used for every run, and how each power-on was given.
-- For any failure: the last console lines, the switch positions, and which
-  row of section 5 was tried.
+- The SW12 positions and the bitstream (the image or which variant, by
+  hash) used for every run, and how each power-on was given.
+- For any failure: the last console lines, the switch positions and the
+  bitstream, and which row of section 5 was tried.
 
 <a id="7-the-next-image-one-ring-for-seed"></a>
 

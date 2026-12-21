@@ -941,10 +941,15 @@ of the registers and on the SoC simulation), `dbg-rosc-own-test` (the
 analysis of the records on generated rings whose own and shared noise are
 known, with controls that must not pass) and `dbg-entropy-claim-test`
 (`entropy_claim.py` on generated rings; it needs scipy and says so when it
-is skipped); and `strap-flow-test`, the checks of a strap variant's
-bitstream and of its provenance on generated files. In the
-[current record](#current-combined-validation-record) the gate ran all
-five. `dbg/checks.mk` and `dbg/board.mk` are the authoritative list.
+is skipped); `strap-flow-test`, the checks of a strap variant's
+bitstream and of its provenance on generated files, with the conversion
+script run against a model of Vivado's commands; and
+`dbg-switch-strap-test`, the board top's switch straps and their soft
+switches on the parsed netlist, with ten mutants. In the
+[current record](#current-combined-validation-record) the gate ran the
+first five. `dbg-switch-strap-test` is newer than that record: it passes
+on its own and has not run in a combined gate. `dbg/checks.mk` and
+`dbg/board.mk` are the authoritative list.
 
 Directed core tests must include:
 
@@ -1243,7 +1248,13 @@ hart's bus responders with it, as for `ndmreset_o`.
   Firmware reaches it only through the M-mode CSRs `0x7C0–0x7C2` and `0xFC0`.
 - **`karudbg_island`** serves the island ROM and SRAM on the core's own ports.
   An owner flop per channel keeps external responses from completing island
-  requests.
+  requests. The two memories are arrays in the module for simulation and the
+  FPGA, the ROM loaded by an `initial` block. With `KARU_ASIC` they are the
+  modules `karudbg_island_rom` and `karudbg_island_sram` behind a boundary
+  with read data one clock after the address, and the file has no `initial`
+  block: the ROM is a source file of its own, written from the image with
+  the contents as constant logic, or the integration's around a ROM macro
+  ([ASIC handoff](../flow/asic/README.md#island-memories-in-an-asic-build)).
 - **The DM**, while locked:
   - shows only `version`, `authenticated=0`, `authbusy`, `dmactive` and
     `authdata`;
@@ -1260,6 +1271,8 @@ hart's bus responders with it, as for `ndmreset_o`.
 | --- | --- |
 | `dbg-auth-unit-test` | `karudbg_auth` alone. 413 checks: lifecycles, hold, mailbox operations and errors, interrupted `SEND`, 16 and 32 session resets around response consumption, a system reset in the window, reset-cycle CSR accesses, the unlock predicate, revocation, relock and the hardware window limit. 13 mutants |
 | `dbg-auth-island-test` | `karudbg_island` under hostile external R/B beats, injected continuously or at seeded random cycles before, at and after each island request's acceptance. Further phases cover random R/B backpressure with a legitimate external responder, reset with island and external reads outstanding, and a pipelined master whose next address is accepted on the previous final response's edge. Island requests must complete with exactly one island beat, and no external beat may be consumed outside an external transaction. 1,212 checks. Two mutants, each with the island's own assertions disabled, must fail: the pre-fix owner-only mux, and outstanding flags that survive reset |
+| `dbg-island-mem-test` | The island's two memories in the form an ASIC gets: behind a boundary with read data one clock after the address, the ROM a module of its own that `flow/asic/island_rom.py` writes from the image, with the contents as constant logic. `test/dbg/tb_island_mem.sv` fetches, reads and writes on both ports at once, with random byte strobes, gaps and backpressure, and compares every response with its own copy; it runs on the model (5464 checks), and on the boundary with the ROM read from the image, with the written ROM, and with `KARU_ASIC` and `KARU_DBG_AUTH` (5466 checks each, two of them on the port watch). The ROM's one port is watched: two clocks a read, at most four for a fetch and three for a data read when the other port was first, both orders seen. The hostile-response bench runs on the boundary forms. The sources pass `flow/asic/lint_decl.py` and strict Verilog-2001 parses; no `initial` block with `KARU_ASIC`; a build with `KARU_ASIC` and `KARU_DBG_AUTH` and no ROM stops in Icarus, Verilator and Yosys, and `KARU_DBG_ISLAND_MODEL` does not take a build with `SYNTHESIS` past that. The written ROM file has mode 0600, also over a file that was wider. A Yosys netlist of the ASIC form passes the bench (5464 checks), and one with another image's ROM fails it. Five mutants |
+| `dbg-auth-window-island-test` | The window bench and ROM of `dbg-auth-window-test` on the real core with the island's memories in the ASIC form: the hart starts in the ROM module written from the image and all 129 checks hold. One poll of `seed` takes 59 clocks there, inside the range that `window.c` claims |
 | `dbg-auth-dm-test` | DM and authentication together: locked register view, writes ignored, safe sequence, unlock over `authdata`, revocation during an executing command, and `ndmreset_o` clearing on the gate's falling edge. Three mutants |
 | `dbg-auth-open-equiv-test` | Yosys sequential-equivalence proof that the DM with `KARU_DBG_AUTH` and the gate tied open equals today's DM (base and SBA+autoexec). A leaking mutant must fail |
 | `dbg-auth-core-test` | Real core with the simulation ROM stub. Covers hold, `REQUEST`, challenge and response, unlock, firmware revocation (EBREAK with `dcsr.ebreakm` traps), revocation from Debug Mode with relock, a rejected response, a forged island SRAM load injected by the fabric, a system reset in the window, the CSR instruction-form table and `OPEN`. 42 checks. A mutant without the core gate is caught by INV42a. A mutant restoring both pre-fix response muxes (island and debug-page router) is caught by the forged-load check; either fixed layer alone stops that attack |
@@ -1311,7 +1324,10 @@ milestone A2, formal proofs are A3, OpenOCD flows are A4 and VCU118
 integration is A5. A5 is implemented: the default VCU118 debug image has
 the authentication block, the island with the SHA3-256 shared-secret ROM
 (algorithm `0x04`) that reads its nonce from `seed`, and the lifecycle and
-boot hold on DIP switch SW12. [The board test plan](BOARD_TEST_PLAN.md) has
+boot hold on DIP switch SW12. In the sources each switch is ORed with a
+soft switch in the bitstream, so that a board test selects a setting by
+programming a strap variant; no image has been built with them yet.
+[The board test plan](BOARD_TEST_PLAN.md) has
 the runs, and the acceptance records (`BOARD_ACCEPTANCE*.md`) what was run.
 
 ## Ordinary ISA replay with debug idle

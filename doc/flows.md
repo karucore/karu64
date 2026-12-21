@@ -253,9 +253,13 @@ meter through the DDR SoC's bus decode, from M-mode and, refused, from
 U-mode and with narrower accesses, with eight decode mutants.
 `strap-flow-test` runs the checks of a strap variant of a VCU118 image
 (`flow/strap_diff.py`, `flow/rom_record.py`) on generated files with the
-structure of a bitstream, without Vivado, and dry runs of the record steps
-of every image recipe (70 checks;
-[FPGA guide](fpga.md#the-ddr4-soc-linux-target)).
+structure of a bitstream, without Vivado, the conversion script
+`flow/fpga/strap_variant.tcl` in `tclsh` against a model of Vivado's
+commands, and dry runs of the record steps of every image recipe (98
+checks; [FPGA guide](fpga.md#the-ddr4-soc-linux-target)).
+`dbg-switch-strap-test` checks, on the parsed netlist of the VCU118 top,
+that each strap is its DIP switch ORed with its soft switch, with ten
+mutants.
 The board-side capture and analysis of the meter have their own
 self-tests, `dbg-rosc-count-test`, `dbg-rosc-own-test` and
 `dbg-entropy-claim-test`

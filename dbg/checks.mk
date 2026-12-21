@@ -99,8 +99,9 @@ dbg-functional-gates: noise-burst-test ddr-noise-burst-test dbg-getnoise-burst-t
 #	the ring counters and the meter (flow/fpga/rosc.mk), the meter capture, and
 #	the analysis of its records on generated rings with known own noise
 dbg-functional-gates: rosc-meter-test dbg-rosc-count-test dbg-rosc-own-test dbg-entropy-claim-test
-#	the checks of a strap variant's bitstream and of its provenance
-dbg-functional-gates: strap-flow-test
+#	the checks of a strap variant's bitstream and of its provenance, and the
+#	board top's switch straps with their soft switches
+dbg-functional-gates: strap-flow-test dbg-switch-strap-test
 
 DBG_GATE_JOBS ?= 3
 dbg-test:

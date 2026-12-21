@@ -179,10 +179,11 @@ a locked target is one of its passing checks.
 | 14 | `linux_kernel_bp.py` | `linux-server.cfg`, Linux | Live kernel breakpoint; shuts OpenOCD down |
 | 15 | `linux_reboot.py` | Linux over SSH, the UART capture, no OpenOCD; debug image `d5e603cd…fd9b2` or later | Software reboot, three times by default: Linux must restart, and the console must show the boot ROM and OpenSBI starting again. First run on the board 2026-11-18 |
 | 16 | `linux_zkr.py` | Linux over SSH, no OpenOCD; image with `KARU_ZKR` and the `rva23s64-zkr-ddr` tree | Zkr discovery: the booted device tree and `/proc/cpuinfo` list `zkr`, and the kernel log has no archrandom error. `KARU_BOARD_ZKR=0` checks the fallback tree instead. It shows discovery, not that `seed` delivered words. First run on the board 2026-11-18 |
-| 17 | `auth_phase.py` | `auth-server.cfg`, started afresh after the CPU reset button; image kind `rom2m-auth`; switches per case | Debug authentication, one case per run (`KARU_BOARD_AUTH_CASE`); see [Authentication](#authentication). Shuts OpenOCD down. First run on the board 2026-11-18 |
+| 17 | `auth_phase.py` | `auth-server.cfg`, started afresh after the power-on; image kind `rom2m-auth`; a setting per case, on SW12 or as a strap variant | Debug authentication, one case per run (`KARU_BOARD_AUTH_CASE`); see [Authentication](#authentication). Shuts OpenOCD down. First run on the board 2026-11-18 |
 
 Invoke each as `python3 test/dbg/board/<script>`. Phases 1 to 16 assume
-all four DIP switches off: lifecycle `OPEN`, no hold, entropy source on.
+all four DIP switches off and the image itself, not a strap variant with
+soft switches set: lifecycle `OPEN`, no hold, entropy source on.
 
 ## Reading results
 
@@ -779,15 +780,20 @@ rehearsed on the simulated target with the same ROM source
 (`make dbg-board-auth-rehearsal-test`, and with the `0x04` build and a
 public test key `make dbg-board-auth-sha3-rehearsal-test`).
 
-**How a case is run.** One case per run, because DIP switch SW12 is read
+**How a case is run.** One case per run, because the straps are read
 only at the power-on reset of the authentication block, which on the board
-is the CPU reset button (or reconfiguration):
+is the CPU reset button or reconfiguration. A strap is DIP switch SW12
+ORed with its soft switch in the bitstream, if the image has soft
+switches ([board test plan, section 3](../../../dbg/BOARD_TEST_PLAN.md#3-switches)):
 
-1. Set the switches for the case. Position 1 and 2 are the lifecycle (both
+1. Give the setting for the case. Position 1 and 2 are the lifecycle (both
    off `OPEN`, 1 on `AUTH`, 2 on `DISABLED`), 3 holds the hart until a
    debugger sends a REQUEST (in `AUTH` only), 4 switches the entropy source
-   off.
-2. Press the CPU reset button.
+   off. Either set SW12, or leave SW12 all off and take the strap variant
+   of the image that has the setting (the "Variant" column).
+2. Give the power-on: program the variant
+   (`KARU_BITFILE=vcu118_ddr-sw1010.bit make prog_vcu118_ddr`), or, with
+   SW12, press the CPU reset button.
 3. Start OpenOCD: `openocd -f test/dbg/board/auth-server.cfg`. It does not
    examine the target at start, since a locked one refuses. Start it afresh
    for every case: an OpenOCD that examined the target once keeps its view
@@ -796,7 +802,7 @@ is the CPU reset button (or reconfiguration):
    the hart held (switch 3 on) there is no hurry; once a case has sent its
    REQUEST the ROM's window is open for 2^30 clock cycles, about 14 s.
 
-Step 2 is left out for three cases: `authenticate` may follow `locked` on
+Step 2 is left out for three cases ("none" in the table): `authenticate` may follow `locked` on
 the same reset; `reboot` runs in the power cycle of a passed
 `authenticate`, and `reboot-locked` in that of `no-hold`, both once Linux
 is up, with only a fresh OpenOCD (step 3), which does not reset the board.
@@ -804,22 +810,23 @@ A reset there would clear the state they check.
 
 Each case first compares what the Debug Module shows (lifecycle, grant,
 window state) with what it needs, and stops with a message that names the
-switches if they differ. The phase shuts OpenOCD down at the end.
+switches if they differ; with a variant, read "switch" there as the
+variant's digit. The phase shuts OpenOCD down at the end.
 
-| Case | Switches 1 2 3 4 | Reset | What must be seen |
-| --- | --- | --- | --- |
-| `open` | off off – on | button | The debugger attaches. `mdbgauth` reads lifecycle `OPEN`, no hold (whatever switch 3 says), debug enabled by the lifecycle alone. `seed`, read twenty times through the Program Buffer, stays in `BIST` |
-| `locked` | on off on – | button | OpenOCD's examine is refused. `dmstatus` shows version 3 and nothing else, `dmcontrol` only `dmactive`, every other DM register reads 0, writes do nothing. The window is left unused, so `authenticate` can follow on the same reset |
-| `authenticate` | on off on off | button | REQUEST accepted; a 20-word challenge with the ROM's device digest and a nonce; the response (SHA3 or TEST, as the challenge names); `dmstatus.authenticated` rises. Then: OpenOCD examines, the hart halts, `mdbgauth` shows the grant, a register round trip, resume; the window reads `CLOSED`; the grant survives a `dmactive` pulse |
-| `fresh-nonce` | on off on off | button | As `authenticate`, after another reset, and its nonce differs from every earlier one on record |
-| `wrong-response` | on off on off | button | A response with one signature bit wrong: stays locked, the window closes and refuses a further SEND |
-| `replay` | on off on off | button | The response of an earlier `authenticate`, sent for the new challenge: stays locked, window closed |
-| `expiry` | on off on off | button | No response: the window is still open 12 s after the REQUEST and closed by 17 s (2^30 cycles at 75 MHz are 14.3 s); stays locked; a late SEND is refused |
-| `no-hold` | on off off – | button | No window: the mailbox reads `CLOSED`, a REQUEST is refused with `BAD_STATE`; stays locked; Linux boots |
-| `entropy-off` | on off on on | button | REQUEST accepted, but no challenge ever appears and the window closes; stays locked; Linux boots |
-| `disabled` | – on – – | button | No mailbox (`authdata` reads 0, a REQUEST changes nothing); stays locked; Linux boots |
-| `reboot` | as `authenticate` | none | In the power cycle of a passed `authenticate`, with Linux up: after a software reboot the grant is still there, the window is still `CLOSED`, a REQUEST is refused, and the debugger still works |
-| `reboot-locked` | as `no-hold` | none | After a locked boot, with Linux up: a software reboot leaves it locked, the window `CLOSED`, a REQUEST refused |
+| Case | Switches 1 2 3 4 | Variant | Before the case | What must be seen |
+| --- | --- | --- | --- | --- |
+| `open` | off off – on | `0001` | power-on | The debugger attaches. `mdbgauth` reads lifecycle `OPEN`, no hold (whatever switch 3 says), debug enabled by the lifecycle alone. `seed`, read twenty times through the Program Buffer, stays in `BIST` |
+| `locked` | on off on – | `1010` | power-on | OpenOCD's examine is refused. `dmstatus` shows version 3 and nothing else, `dmcontrol` only `dmactive`, every other DM register reads 0, writes do nothing. The window is left unused, so `authenticate` can follow on the same reset |
+| `authenticate` | on off on off | `1010` | power-on | REQUEST accepted; a 20-word challenge with the ROM's device digest and a nonce; the response (SHA3 or TEST, as the challenge names); `dmstatus.authenticated` rises. Then: OpenOCD examines, the hart halts, `mdbgauth` shows the grant, a register round trip, resume; the window reads `CLOSED`; the grant survives a `dmactive` pulse |
+| `fresh-nonce` | on off on off | `1010` | power-on | As `authenticate`, after another reset, and its nonce differs from every earlier one on record |
+| `wrong-response` | on off on off | `1010` | power-on | A response with one signature bit wrong: stays locked, the window closes and refuses a further SEND |
+| `replay` | on off on off | `1010` | power-on | The response of an earlier `authenticate`, sent for the new challenge: stays locked, window closed |
+| `expiry` | on off on off | `1010` | power-on | No response: the window is still open 12 s after the REQUEST and closed by 17 s (2^30 cycles at 75 MHz are 14.3 s); stays locked; a late SEND is refused |
+| `no-hold` | on off off – | `1000` | power-on | No window: the mailbox reads `CLOSED`, a REQUEST is refused with `BAD_STATE`; stays locked; Linux boots |
+| `entropy-off` | on off on on | `1011` | power-on | REQUEST accepted, but no challenge ever appears and the window closes; stays locked; Linux boots |
+| `disabled` | – on – – | `1100` | power-on | No mailbox (`authdata` reads 0, a REQUEST changes nothing); stays locked; Linux boots |
+| `reboot` | as `authenticate` | as `authenticate` | none | In the power cycle of a passed `authenticate`, with Linux up: after a software reboot the grant is still there, the window is still `CLOSED`, a REQUEST is refused, and the debugger still works |
+| `reboot-locked` | as `no-hold` | as `no-hold` | none | After a locked boot, with Linux up: a software reboot leaves it locked, the window `CLOSED`, a REQUEST refused |
 
 "Linux boots" is asked over SSH: Linux must answer, and must not have been
 up for longer than the reset can be old (`KARU_BOARD_AUTH_RESET_AGE`). The
@@ -853,7 +860,9 @@ covered there, and shown only on the board:
 
 - the BSCAN transport and `auth-server.cfg` on the board (the file is only
   parsed, with a dummy adapter);
-- the DIP switches and the reset button as the source of the straps;
+- the DIP switches and the reset button as the source of the straps (the
+  soft switches have been on no board yet: their wiring is checked on the
+  top's netlist, `make dbg-switch-strap-test`);
 - the FPGA build of the ROM: nonce from `seed` and the physical entropy
   source, the 2^30-cycle window and its duration in seconds;
 - `seed` read from Debug Mode in the `open` case;

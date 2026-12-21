@@ -281,6 +281,14 @@ set phys_opt_args [env_directive_args KARU_PHYS_OPT_DIRECTIVE phys_opt_design]
 set route_args    [env_directive_args KARU_ROUTE_DIRECTIVE    route_design]
 
 opt_design {*}$opt_args
+#	The soft straps of the image (karu_softstrap.v), read here as well as
+#	after routing: a strap that synthesis or opt_design did not keep stops
+#	the build now, not at the report in front of the routed checkpoint.
+if {[info exists ::env(KARU_DEFINES)] && [lsearch -exact $::env(KARU_DEFINES) KARU_ZKR] >= 0} {
+	source [karu_repo_path flow fpga strap_variant.tcl]
+	puts "KARU_STRAP after opt_design:"
+	karu_strap_report
+}
 #	Optional floorplan, applied after opt (cells exist) and before place. KARU_FLOORPLAN=mig
 #	fences the vector mass out of SLR2 to de-congest the MIG's 300 MHz domain (see
 #	flow/fpga/floorplan_mig.tcl). Unset => not sourced => byte-identical placement.

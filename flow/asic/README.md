@@ -28,6 +28,7 @@ setup; they cannot be inferred from this RTL.
 | [check.py](check.py) | Four-state memory checks and core regressions with randomized startup |
 | [lint_decl.py](lint_decl.py) | Declaration-order lint: flags `wire x = expr;` style declaration-assignments, use-before-declare, and undeclared names, per module (exit 1 on findings) |
 | [fix_decl.py](fix_decl.py) | Mechanical rewrite for the two lint classes: splits declaration-assignments into `wire x;` + `assign x = expr;` and hoists declarations in front of their first use |
+| [island_rom.py](island_rom.py) | With `KARU_DBG_AUTH`: writes the island ROM as a Verilog module with its contents, from the ROM image ([island memories](#island-memories-in-an-asic-build)) |
 
 ## Coding rules for the Genus front-end
 
@@ -52,6 +53,32 @@ verified equivalent by a per-file Yosys RTLIL diff before/after, strict
 regressions, and the Vivado elaboration check. The board results of the
 FPGA images are recorded by image hash in
 [the release diagnostics](../../doc/release-diagnostics-2026-09-14.md).
+
+### Rules for every RTL change
+
+The same source is read by ASIC tools (Genus, Conformal, Questa) and by FPGA
+tools (Vivado, and Yosys, Verilator and Icarus in the checks), so RTL under
+`rtl/` and `dbg/` is written to what all of them accept. Each rule below has
+cost a correction after a handoff:
+
+| Rule | Why | Check |
+| --- | --- | --- |
+| The `.v` sources are Verilog-2001, with `$clog2`. SystemVerilog is for benches and assertion files | The ASIC front end parses strictly | `make dbg-lint` (`iverilog -g2001 -DSYNTHESIS -DKARU_ASIC`) |
+| Declare every net and variable before its first use, port connections included | Genus | `lint_decl.py`: `use-before-declare=0` |
+| No `wire x = expr;`, no `reg x = 0;`, no `integer i = 0;` | Genus | `lint_decl.py`: `decl-init=0` |
+| Text in every `ifdef` branch is valid Verilog, and an `ifdef` does not cut a statement in two | Lints and editors read all branches; `lint_decl.py` loses its place otherwise | `lint_decl.py`: `undeclared=0` |
+| No `localparam` inside a generate block | Verilog-2001; Icarus and Verilator accept it all the same | Review |
+| No `initial` block and no power-up value with `KARU_ASIC`. Contents that the design needs at reset are logic or a macro | Synthesis for an ASIC ignores `initial`; the design then differs from its simulation | `audit.py`; for the island, `make dbg-island-mem-test` |
+| A comment line does not start with `synthesis`, `synopsys`, `pragma`, `cadence` or `verilator` unless it is that directive | The word makes the line a pragma | `make dbg-island-mem-test` checks the island's file |
+| No net without a driver or a reader, no unused `integer`; write the logic at the width it needs instead of sinking spare bits | Conformal, Genus and the X check list them | `make dbg-config-matrix-test` for undriven nets; unread ones by review |
+| Functions of the build do not rest on the preprocessor: no define with a string value, no macro in an `include`. An option is a flag define, contents are a source file | Quoting and macro expansion differ between tools and build systems | Review |
+| Asynchronous reset only on TCK registers, from the `trst_n` port | Scan | `make dbg-async-reset-test` |
+
+A change is checked with the tools at hand before it is handed off:
+`lint_decl.py` on the changed files, `make dbg-lint`, Verilator lint in each
+combination of defines that the change touches, and Yosys synthesis of the
+changed module where its function depends on it. What no ASIC or FPGA tool has
+read is said so in the changelog entry.
 
 Use the definitions as well as the file list. **`KARU_ASIC` is required** to
 exclude FPGA power-up initialization. Do not define `SIM_TB`,
@@ -208,8 +235,8 @@ none is checked by the generic flow.
 
 | Obligation | What the SoC must provide |
 | --- | --- |
-| Island ROM | A real ROM macro for `[AUTH_ROM_BASE, AUTH_ROM_END)`, 64 KB by default, holding the window code. `RESET_PC` and the reset `mtvec` must lie inside it (prior finding S4). The RTL array is a simulation model |
-| Island SRAM | An SRAM macro, 16 KB by default, reachable only through the island. It is deliberately not reset and keeps its contents across hart and system resets, so the ROM must not leave secrets in it, or must scrub it (plan D1) |
+| Island ROM | The window code at `[AUTH_ROM_BASE, AUTH_ROM_END)`, 64 KB by default: the module `karudbg_island_rom` in a source file of its own, either written from the image with the contents as constant logic, or the integration's around a ROM macro ([island memories](#island-memories-in-an-asic-build)). `RESET_PC` and the reset `mtvec` must lie inside it (prior finding S4). A build with `KARU_ASIC` and `KARU_DBG_AUTH` and without `KARU_DBG_ISLAND_ROM_EXTERNAL` stops |
+| Island SRAM | 16 KB by default, reachable only through the island: the module `karudbg_island_sram`, which is plain RTL and maps to flip-flops, or with `KARU_DBG_ISLAND_SRAM_EXTERNAL` the integration's module around an SRAM macro with byte write enables. It is deliberately not reset and keeps its contents across hart and system resets, so the ROM must not leave secrets in it, or must scrub it (plan D1) |
 | Island response paths | Nothing outside `karudbg_core` may drive the island's memories or their responses. No other bus manager, test wrapper or repair logic may reach them |
 | Verification key | The public key or its hash in OTP or ROM, read only through the island |
 | Lifecycle `lc_i` | A two-bit value from OTP or a lifecycle controller, stable from power-on reset and sampled in the reset cycle. `0` is `OPEN`, `1` is `AUTH`, `2` and `3` are `DISABLED`. Its integrity is assumed; an attacker who can change it owns debug |
@@ -221,6 +248,86 @@ none is checked by the generic flow.
 | Scan and DFT | The scan controller must force `debug_enable` low and reset `karudbg_auth` on scan entry and exit (plan D6). Scan access to the grant, the mailbox or the island SRAM is outside the proof |
 | ROM software | The obligations of plan §6: interrupts off, trap vector in ROM, fresh nonce, fixed-size parsing, constant-time verification, a fault-resistant decision. The simulation ROM under `test/dbg/auth_rom/` does not meet them and must not be shipped; its `TEST` algorithm (`0x80`) must be rejected by a production ROM |
 | Window deadline | The ROM's `WINDOW_CYCLES` limit is a software cutoff with an implementation-dependent tolerance. For a hard cutoff, set the block's `WINDOW_LOG2` (opt-in; 0, the default, is no limit), or give the ROM a worst-case margin (contract §5.3) |
+
+#### Island memories in an ASIC build
+
+The island ([dbg/karudbg_island.v](../../dbg/karudbg_island.v)) holds the
+hart's reset code, so an ASIC needs its ROM with contents. The model that
+simulation and the FPGA use loads the ROM in an `initial` block, which
+synthesis for an ASIC ignores. With `KARU_ASIC` the file has no `initial`
+block: the two memories are the modules `karudbg_island_rom` and
+`karudbg_island_sram`, each with one port, 64-bit words, an address counted
+in words, and read data one clock after the address. The island waits that
+clock, and shares the ROM's port between instruction fetches and data reads.
+
+| Memory | Without a macro | With a macro |
+| --- | --- | --- |
+| ROM, 8192 × 64 | `python3 flow/asic/island_rom.py rom.hex -o karudbg_island_rom.v` writes the module with the image as the items of one case statement. Add the file to the source list and define `KARU_DBG_ISLAND_ROM_EXTERNAL` | The same define, and the integration's `karudbg_island_rom` around a ROM macro programmed with the image |
+| SRAM, 2048 × 64 | Nothing to do: the module in `karudbg_island.v` is plain RTL and maps to flip-flops | Define `KARU_DBG_ISLAND_SRAM_EXTERNAL` and supply `karudbg_island_sram` around an SRAM macro with byte write enables |
+
+The modules' interfaces, which a macro wrapper has to match:
+
+```verilog
+module karudbg_island_rom #(parameter integer AW = 13) (
+    input wire clk,
+    input wire en_i,                 // a read
+    input wire [AW-1:0] addr_i,      // in words from the ROM's base
+    output reg [63:0] rdata_o        // from the next clock edge, until the next read
+);
+module karudbg_island_sram #(parameter integer WORDS = 2048, parameter integer AW = 11) (
+    input wire clk,
+    input wire en_i,                 // an access
+    input wire we_i,                 // with en_i: a write, which need not keep rdata_o
+    input wire [7:0] be_i,           // the bytes of the word that a write changes
+    input wire [AW-1:0] addr_i,
+    input wire [63:0] wdata_i,
+    output reg [63:0] rdata_o        // after a read, as for the ROM
+);
+```
+
+Both options are flag defines and both memories are ordinary source files:
+nothing is passed through a define's value or an include path. The written
+ROM file is Verilog-2001 without an `initial` block; `island_rom.py --check`
+compares such a file with an image, and refuses one that was edited. The
+image is a `$readmemh` file of 64-bit words, the first at `AUTH_ROM_BASE`, as
+the ROM builds of [dbg/auth.mk](../../dbg/auth.mk) write it. The ROM file
+holds the window code and whatever key that code carries: the script writes
+it with mode 0600, also over a file that was wider, and it belongs where the
+image is kept.
+
+A build with `KARU_ASIC` and `KARU_DBG_AUTH` and without
+`KARU_DBG_ISLAND_ROM_EXTERNAL` stops at an include of a file that does not
+exist and whose name says so
+(`KARU_DBG_ISLAND_ROM_EXTERNAL_is_required_with_KARU_ASIC_and_KARU_DBG_AUTH.vh`).
+With the define and without the module's file, the tool reports
+`karudbg_island_rom` as unresolved: treat that as an error, not as a black
+box.
+
+`KARU_DBG_ISLAND_MODEL` is for simulations that define `KARU_ASIC` for the
+rest of the design and keep the island's memory model. It does nothing when
+`SYNTHESIS` is defined, so it does not take a synthesis past the stop. A
+synthesis tool is to define `SYNTHESIS` itself (IEEE 1364.1); whether
+Genus and Conformal do has not been checked here, so give it to every tool
+that reads the sources for the ASIC, as the strict parse here does
+(`-DSYNTHESIS -DKARU_ASIC`), and never define `KARU_DBG_ISLAND_MODEL` in
+such a run.
+
+The maintained ASIC source list selects base debug, without
+`KARU_DBG_AUTH`: that design has no island, its reset PC is the SoC's, and
+none of this section applies until `KARU_DBG_AUTH` is added.
+
+A fetch from the ROM takes one clock more than on the model. The simulation
+ROM's poll of `seed` takes 59 clocks instead of 53, inside the 53 to 77
+that `window.c` allows for; a production ROM's timing constants have to be
+measured on the memories it gets.
+
+`make dbg-island-mem-test` covers the memories in each form, holds the
+sources to the [rules above](#rules-for-every-rtl-change) and simulates a
+Yosys netlist of the ASIC form; `make dbg-auth-window-island-test` runs the
+real core from the written ROM ([debug README](../../dbg/README.md)). No
+ASIC tool and no FPGA tool has read the new form, no ROM or SRAM macro has
+been behind the two modules, and the proofs of the island (lemmas C9 and
+C9own) are of the model.
 
 Mapped size, from [measurements](../../dbg/MEASUREMENTS.md): the
 authentication logic is an estimated 21.9 kGE on top of full debug, partly

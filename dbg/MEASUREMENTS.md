@@ -212,7 +212,8 @@ as before.
 ## FPGA image — 2026-12-20
 
 Bitstream `50955c3ba7bf3706410c202d06983b34bdf2e2097d6230e2eec06791fd33d5e1`,
-for a board test. **Not yet tested on the board.** It replaces `fbd836fa…`
+for a board test. On the board on 2026-12-21: stages B, C, D, G and F
+pass, A and E not run ([record](BOARD_ACCEPTANCE-2026-12-21.md)). It replaces `fbd836fa…`
 ([2026-12-18](#fpga-image--2026-12-18)), and it is the first `make` build
 that routes the rings and their dividers' latch outputs first
 (`karu_route_rosc`).
@@ -290,8 +291,9 @@ that routes the rings and their dividers' latch outputs first
 Bitstream `fbd836fa8260e41d13a47dbfce5d6d61441c3b82f693733ec76d316e258f0fbd`,
 for a board test of the sources of `a8fad76` (the conventional debug top's
 TCK reset from `trst_n`; the FPGA wrapper behaves as before).
-**Superseded by the [image of 2026-12-20](#fpga-image--2026-12-20) and
-never tested on the board**; its bundle is archived on the build host in
+**Superseded by the [image of 2026-12-20](#fpga-image--2026-12-20)**; on
+the board once, on 2026-12-18, for a boot to Linux and `linux_zkr.py`, and
+not tested beyond that. Its bundle is archived on the build host in
 `_build/fpga_archive/2026-12-18-fbd836fa/`. It is not a `make` build from
 start to end: the build stopped at the routed check of the counters, and
 the image was completed by hand from that build's own placement, as below.

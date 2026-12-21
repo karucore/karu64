@@ -5,6 +5,8 @@
 #                   1 and 2, and both off (OPEN) behaves as an image without it
 #   KARU_ZKR        the seed CSR and the ring-oscillator entropy source;
 #                   DIP switch 4 holds the source off
+# Each switch is ORed with a soft switch in the bitstream; a strap variant
+# of the image has a switch setting built in (make vcu118-switch-variants).
 # Set this to KARU_DBG_FULL for the image without authentication and Zkr, or
 # empty for the original base-DM configuration.
 VCU118_DBG_EXT_DEFINES ?= KARU_DBG_FULL KARU_DBG_AUTH KARU_ZKR
@@ -279,6 +281,14 @@ dbg-fpga-reset-test: $(BUILD)/dbg/tb_fpga_reset.vvp
 	@# The board top itself is not simulated; check its reset wiring on the
 	@# parsed netlist, with the request tied to 0 as a negative control.
 	python3 test/dbg/check_soft_reset_wiring.py --out $(BUILD)/dbg/fpga-reset-mutants/wiring --mutant
+
+#	The straps of the board top: SW12 through two registers, each ORed with
+#	its soft switch (flow/fpga/karu_softstrap.v), on the parsed netlist of
+#	the top, for all values; ten mutants as controls.
+.PHONY: dbg-switch-strap-test
+dbg-switch-strap-test:
+	mkdir -p $(BUILD)/dbg/switch-straps
+	python3 test/dbg/check_switch_straps.py --self-test --out $(BUILD)/dbg/switch-straps
 
 $(BUILD)/dbg/tb_fpga_reset.vvp: test/dbg/tb_fpga_reset.sv dbg/karudbg_fpga_reset.v dbg/karudbg_reset.v flow/fpga/reset_ctrl.v flow/fpga/karu_soft_reset.v
 	mkdir -p $(BUILD)/dbg

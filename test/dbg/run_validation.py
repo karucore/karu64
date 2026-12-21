@@ -34,6 +34,9 @@ def input_hashes():
     paths.append(ROOT / "flow/spike.ld")
     # The checks of a strap variant and of its boot ROM, run by strap-flow-test.
     paths += [ROOT / "flow/strap_diff.py", ROOT / "flow/rom_record.py"]
+    # The writer of the island ROM module, run by dbg-island-mem-test and
+    # dbg-auth-window-island-test.
+    paths.append(ROOT / "flow/asic/island_rom.py")
     return {str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in sorted(set(paths))}
 

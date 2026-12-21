@@ -202,7 +202,7 @@ one would hand JTAG a reset capability while locked (decision D2).
 The VCU118 has a POR-class board reset (the CPU reset button), which also
 resets the DM, plus `ndmreset` and the software reboot, which is a
 system-class reset. The boot-hold strap there is position 3 of
-DIP switch SW12 (A5).
+DIP switch SW12, ORed with a soft switch in the bitstream (A5).
 
 ## 3. Architecture
 
@@ -554,7 +554,10 @@ The hardware confines *where* an unlock can originate. The ROM decides
 - Write `boot_done` before transferring control. Hardware also enforces this.
 
 Prior finding S4 (immutable reset path) is a prerequisite: `RESET_PC` must
-be in the island ROM on the ASIC.
+be in the island ROM on the ASIC. An ASIC build gets that ROM as a module
+written from the image, with the contents as constant logic, or as a ROM
+macro ([ASIC handoff](../flow/asic/README.md#island-memories-in-an-asic-build));
+the array that an `initial` block loads is the simulation and FPGA model.
 
 A later variant (D3) moves verification into a hardware verifier next to
 the DM. That removes ROM code from the trust path and permits authentication

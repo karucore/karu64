@@ -43,7 +43,8 @@
 //	an image is built with. They are static: software cannot change them,
 //	and mentropystat shows the lane and the floor.
 //
-//	en_i is a platform strap on a pin. Low holds the noise source off and
+//	en_i is a platform strap: on the VCU118 a DIP switch ORed with a soft
+//	switch of the board top. Low holds the noise source off and
 //	seed in BIST, which OpenSBI and Linux both handle by falling back; it is
 //	the way to take the source out of the boot if it misbehaves.
 //

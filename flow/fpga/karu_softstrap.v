@@ -14,6 +14,10 @@
 //	A strap is static. It is not a register and has no reset; software
 //	cannot change it.
 //
+//	Users: the entropy source's lane, spacing floor and ring mask
+//	(karu_entropy_src.v), and the soft switches of the VCU118 top, which
+//	are ORed with DIP switch SW12 (vcu118_ddr_top.v).
+//
 //	SIM = 1: a plain constant, for simulation without the vendor's cells.
 //	SPDX-License-Identifier: BSD-2-Clause
 

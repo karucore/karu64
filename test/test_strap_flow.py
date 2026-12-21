@@ -7,7 +7,8 @@ FDRI write, CRC writes, and the stream of another die as the data of a write
 to BOUT.
 
 What must pass: a variant that differs from its base in whole strap tables
-(one in each die's frame data) or a half table (one byte per frame), in the
+(one in each die's frame data, or side by side in the same frames) or a
+half table (one byte per frame), in the
 check bits of those frames, recomputed and right in both files, and in the
 CRC words behind them; a table in bytes 184 and 185, which are frame data; an
 image and a base whose payloads are the same while their headers differ; the
@@ -16,7 +17,9 @@ bitstream, and the island ROM's fresh check.
 
 What must fail, each for its own reason: a stray bit in frame data; a table
 of three parts; parts not in consecutive frames; a part with only some bits
-of a byte turned; 24 bits side by side; check bits that differ where nothing
+of a byte turned; tables side by side that are not as many as the straps
+changed; one table for two straps that the log does not place in one
+look-up table; check bits that differ where nothing
 else does, or are wrong in the base or the variant; frame data changed and
 its CRC not; a CRC changed in a stream whose
 frames are the same; a changed command word in front of byte 512, where a
@@ -24,8 +27,13 @@ checker that skipped a fixed-size "header" would not look; a changed packet
 header; changed padding in front of the sync word; another part name;
 another payload length; a strap count that is not the conversion's; a base
 that is not the image; a record for another image; a variant whose lane is
-not among its rings; a ROM image packed again after the build; a bitstream
-not newer than the ROM's hash.
+not among its rings; a count of changed straps that leaves out a soft
+switch; a log without the soft switches; a ROM image packed again after the
+build; a bitstream not newer than the ROM's hash.
+
+The conversion script itself, flow/fpga/strap_variant.tcl, runs in tclsh
+against a command model (test/test_strap_variant.tcl), and the checker reads
+the log of one of its conversions.
 
 Last, the record steps of every recipe that runs the image build, in the
 Makefile's text and in dry runs (make -n) with stand-ins for the boot files
@@ -166,6 +174,81 @@ bit("tab184.bit", stream(turned(fh, frame=1, at=184), 0x33333333, stream(f1, 0x2
 rc, out = run(DIFF, "compare", f"{p}/baseh.bit", f"{p}/tab184.bit", "--straps", "1")
 check(rc == 0 and "1 whole tables" in out, "a table in bytes 184 and 185 of four frames, the high half of word 46: frame data, not check bits", out)
 
+# ---- tables side by side ----
+# cols: (byte place, base byte) of each column that the variant turns, in the four frames from each of
+# "at_frame"; the base gets those bytes, and the check bits are right in both files.
+def side(name, cols, at_frame=(5,)):
+    b = bytearray(f0)
+    cells = [(fr + i) * FRAME + at for fr in at_frame for i in range(4) for at, _ in cols]
+    for fr in at_frame:
+        for i in range(4):
+            for at, v in cols:
+                b[(fr + i) * FRAME + at] = v
+    b = sealed(b)
+    v = bytearray(b)
+    for q in cells:
+        v[q] ^= 0xff
+    v = sealed(v, sorted({q // FRAME for q in cells}))
+    bit(f"{name}-base.bit", stream(b, 0x11111111, stream(f1, 0x22222222)))
+    bit(f"{name}.bit", stream(v, 0x33333333, stream(f1, 0x22222222)))
+def counted(name, straps, *extra):
+    return run(DIFF, "compare", f"{p}/{name}-base.bit", f"{p}/{name}.bit", "--straps", str(straps), *extra)
+side("side2", [(100, 0), (101, 0), (102, 0), (103, 0)])
+rc, out = counted("side2", 2)
+check(rc == 0 and "2 look-up tables" in out and "(2 whole tables, 0 half tables; 2 to ones, 0 to zeros)" in out,
+      "two whole tables side by side in the same four frames", out)
+for n in (1, 3):
+    rc, out = counted("side2", n)
+    check(rc == 1 and f"2 tables changed, the conversion changed {n} strap bits" in out, f"refused: those two tables where the conversion changed {n}", out[-200:])
+side("side3", [(100 + i, 0) for i in range(6)])
+rc, out = counted("side3", 3)
+check(rc == 0 and "(3 whole tables, 0 half tables" in out, "three whole tables side by side", out)
+side("sidemix", [(100, 0), (101, 0), (102, 0xff), (103, 0xff)])
+rc, out = counted("sidemix", 2)
+check(rc == 0 and "(2 whole tables, 0 half tables; 1 to ones, 1 to zeros)" in out, "two tables side by side, one turned to ones and one to zeros", out)
+side("side24", [(100, 0), (101, 0), (102, 0)])
+rc, out = counted("side24", 2)
+check(rc == 0 and "(1 whole tables, 1 half tables" in out, "24 bits side by side: a whole table and half a table", out)
+rc, out = counted("side24", 1)
+check(rc == 1 and "2 tables changed, the conversion changed 1 strap bits" in out, "refused: 24 bits side by side where the conversion changed one strap", out[-200:])
+side("sideopp", [(100, 0), (101, 0xff)])
+rc, out = counted("sideopp", 2)
+check(rc == 0 and "(0 whole tables, 2 half tables; 1 to ones, 1 to zeros)" in out, "the two halves of one table turned opposite ways: two half tables", out)
+rc, out = counted("sideopp", 1)
+check(rc == 1 and "2 tables changed" in out, "refused: those two halves where the conversion changed one strap", out[-200:])
+side("above", [(100, 0), (101, 0)], at_frame=(1, 5))
+rc, out = counted("above", 2)
+check(rc == 0 and "(2 whole tables, 0 half tables" in out and "(8 frames)" in out, "two tables at one place in eight consecutive frames", out)
+# two straps in the two halves of one look-up table, turned the same way, look like one whole table:
+# accepted only for a pair that the conversion's log places so (--shared; the record takes it from the log)
+rc, out = run(DIFF, "compare", f"{p}/base.bit", f"{p}/one.bit", "--straps", "2", "--shared", "1")
+check(rc == 0 and "1 look-up tables" in out, "one whole table for two straps that the log places in one table", out)
+rc, out = run(DIFF, "compare", f"{p}/base.bit", f"{p}/one.bit", "--straps", "3", "--shared", "1")
+check(rc == 1 and "1 tables changed, the conversion changed 3 strap bits, 1 pair of them placed in one table" in out,
+      "refused: one table for three straps, one pair of them in one table", out[-200:])
+rc, out = run(DIFF, "compare", f"{p}/base.bit", f"{p}/two.bit", "--straps", "1", "--shared", "1")
+check(rc == 1 and "2 tables changed, the conversion changed 1 strap bits" in out, "refused: more tables than straps, whatever the log places", out[-200:])
+# the count is exact with a pair too: a pair is one table, and a whole one
+rc, out = run(DIFF, "compare", f"{p}/base.bit", f"{p}/two.bit", "--straps", "2", "--shared", "1")
+check(rc == 1 and "2 tables changed, the conversion changed 2 strap bits, 1 pair of them placed in one table" in out,
+      "refused: two tables for two straps that the log places in one table", out[-200:])
+rc, out = run(DIFF, "compare", f"{p}/base.bit", f"{p}/half.bit", "--straps", "2", "--shared", "1")
+check(rc == 1 and "0 whole tables changed, the conversion changed 2 strap bits, 1 pair of them placed in one table: a pair turns a whole table" in out,
+      "refused: half a table for two straps that the log places in one table", out[-200:])
+rc, out = counted("sideopp", 3, "--shared", "1")
+check(rc == 1 and "0 whole tables changed" in out, "refused: two half tables for three straps with a pair in one table", out[-200:])
+rc, out = counted("side24", 3, "--shared", "1")
+check(rc == 0 and "(1 whole tables, 1 half tables" in out, "a pair in one whole table and a third strap in half a table", out)
+rc, out = counted("side24", 2, "--shared", "1")
+check(rc == 1 and "2 tables changed, the conversion changed 2 strap bits, 1 pair" in out,
+      "refused: a whole and a half table for a pair alone", out[-200:])
+rc, out = counted("side2", 4, "--shared", "2")
+check(rc == 0 and "(2 whole tables, 0 half tables" in out, "two pairs, two whole tables", out)
+rc, out = counted("side2", 3, "--shared", "1")
+check(rc == 0, "a pair and a third strap alone in a whole table", out)
+rc, out = counted("side2", 3, "--shared", "2")
+check(rc == 1 and "2 tables changed, the conversion changed 3 strap bits, 2 pairs" in out, "refused: more pairs than three straps make", out[-200:])
+
 # ---- what must fail, and why ----
 def refused(name, data, why, straps="1", other="base.bit", mode="compare"):
     (OUT / "x.bit").write_bytes(bytes(data))
@@ -188,14 +271,6 @@ refused("frame data changed and its CRC word not", bit("x.bit", stream(turned(f0
 refused("a CRC word changed in a stream whose frames are the same", bit("x.bit", stream(turned(f0), 0x33333333, stream(f1, 0x55555555))), "no frame data before it in its stream")
 x = bytearray(one); x[at_frames + 9 * FRAME + 183] ^= 0x0f
 refused("the check bits of a frame in which nothing else differs", x, "the check bits of frame 9 differ")
-fw = bytearray(f0)                                  # a third byte of zeros beside the table's two
-for k in range(4):
-    fw[(5 + k) * FRAME + 102] = 0
-bit("basew.bit", stream(fw, 0x11111111, stream(f1, 0x22222222)))
-wide = bytearray(turned(fw))
-for k in range(4):
-    wide[(5 + k) * FRAME + 102] ^= 0xff
-refused("24 bits side by side in four frames", bit("x.bit", stream(wide, 0x33333333, stream(f1, 0x22222222))), "more than 16 bits side by side", other="basew.bit")
 refused("half a table in three frames", bit("x.bit", stream(half(f0)[:8 * FRAME] + f0[8 * FRAME:], 0x33333333, stream(f1, 0x22222222))),
         "not four parts of one table")
 refused("half a table turned and the check bits left as they were", bit("x.bit", stream(half(f0, check=False), 0x33333333, stream(f1, 0x22222222))),
@@ -226,10 +301,14 @@ refused("a base that is not the image: a command word differs", x, "the checkpoi
 refused("a base that is not the image: a table differs", one, "the checkpoint is not the design of the image", other="image.bit", mode="same")
 
 # ---- the record of a conversion, and its verification ----
-def log(built, written, changed, name="one.bit"):
-    f = lambda v: f"KARU_STRAP lane={v[0]} kshift={v[1]} (k at least {16 << v[1]}) rings=0x{v[2]:02x}"
-    (OUT / "conv.log").write_text(f"{f(built)}\n{f(written)}\nKARU_STRAP_CHANGED {changed}\n"
-                                  f"KARU_STRAP_VARIANT {name} lane={written[0]} kshift={written[1]} rings=0x{written[2]:02x} from route.dcp\n")
+# A strap tuple is (lane, kshift, rings) or (lane, kshift, rings, sw): sw is the soft switches, a digit
+# for each of SW12's positions 1 2 3 4, all off unless given. sw=None writes the lines without the field.
+def log(built, written, changed, name="one.bit", cells=()):
+    sw = lambda v: "" if len(v) > 3 and v[3] is None else f" sw={v[3] if len(v) > 3 else '0000'}"
+    f = lambda v: f"KARU_STRAP lane={v[0]} kshift={v[1]} (k at least {16 << v[1]}) rings=0x{v[2]:02x}{sw(v)}"
+    placed = "".join(f"KARU_STRAP_CELL {c[0]} to={c[1]} loc={c[2]} bel={c[3]}\n" for c in cells)
+    (OUT / "conv.log").write_text(f"{f(built)}\n{f(written)}\n{placed}KARU_STRAP_CHANGED {changed}\n"
+                                  f"KARU_STRAP_VARIANT {name} lane={written[0]} kshift={written[1]} rings=0x{written[2]:02x}{sw(written)} from route.dcp\n")
 (OUT / "route.dcp").write_bytes(b"a stand-in for the routed checkpoint\n")
 def record(*extra):
     (OUT / "base2.bit").write_bytes((OUT / "base.bit").read_bytes())
@@ -238,7 +317,7 @@ def record(*extra):
 log((0, 0, 0x0f), (0, 1, 0x0f), 1)
 rc, out = record("--remove-base")
 rec = json.loads((OUT / "one.strap.json").read_text()) if rc == 0 else {}
-check(rc == 0 and rec.get("straps_as_written") == dict(lane=0, kshift=1, rings=15) and len(rec.get("tables", [])) == 1
+check(rc == 0 and rec.get("straps_as_written") == dict(lane=0, kshift=1, rings=15, sw="0000") and len(rec.get("tables", [])) == 1
       and not (OUT / "base2.bit").exists(), "a conversion is recorded: image, checkpoint, variant and log by hash, the straps, the table; the base is removed", out)
 rc, out = run(DIFF, "verify", "--record", f"{p}/one.strap.json", "--image", f"{p}/image.bit", "--variant", f"{p}/one.bit")
 check(rc == 0, "the record is verified against its image and variant", out)
@@ -255,6 +334,63 @@ check(rc == 1 and "not among its running rings" in out, "refused: a variant whos
 log((0, 0, 0x0f), (0, 3, 0x0f), 2)
 rc, out = record()
 check(rc == 1 and "the conversion changed 2 strap bits" in out, "refused: a variant with one table where its log has two straps changed", out)
+# the soft switches: one of them counts as one strap bit, and the record names the setting
+log((0, 0, 0x0f, "0000"), (0, 0, 0x0f, "0010"), 1)
+rc, out = record()
+rec = json.loads((OUT / "one.strap.json").read_text()) if rc == 0 else {}
+check(rc == 0 and rec.get("straps_as_written") == dict(lane=0, kshift=0, rings=15, sw="0010") and "sw=0010" in out,
+      "a conversion that sets one soft switch is recorded with the switch setting", out)
+log((0, 0, 0x0f, "0000"), (0, 0, 0x0f, "1010"), 1)
+rc, out = record()
+check(rc == 1 and "its values differ in 2" in out, "refused: a log that counts one strap bit where two soft switches changed", out)
+log((0, 0, 0x0f, "0000"), (0, 0, 0x0f, "1010"), 2)
+rc, out = record()
+check(rc == 1 and "the conversion changed 2 strap bits" in out, "refused: a variant with one table where its log has two soft switches set", out)
+log((0, 0, 0x0f, None), (0, 1, 0x0f, None), 1)
+rc, out = record()
+check(rc == 1 and "not the log of one complete conversion" in out, "refused: a log whose strap lines do not name the soft switches", out)
+# two soft switches that the log places in the two halves of one look-up table: one table in the variant
+SW02 = ((0, 0, 0x0f, "0000"), (0, 0, 0x0f, "1010"), 2)
+log(*SW02, cells=[("sw[0]", 1, "SLICE_X96Y240", "SLICEL.A5LUT"), ("sw[2]", 1, "SLICE_X96Y240", "SLICEL.A6LUT")])
+rc, out = record()
+rec = json.loads((OUT / "one.strap.json").read_text()) if rc == 0 else {}
+check(rc == 0 and rec.get("strap_bits_changed") == 2 and rec.get("strap_pairs_in_one_table") == 1 and len(rec.get("tables", [])) == 1,
+      "two straps that the log places in one look-up table are recorded with the one table they change", out)
+for what, cells, why in (
+        ("in two sites", [("sw[0]", 1, "SLICE_X96Y240", "SLICEL.A6LUT"), ("sw[2]", 1, "SLICE_X96Y241", "SLICEL.A6LUT")], "the conversion changed 2 strap bits"),
+        ("in two look-up tables of one site", [("sw[0]", 1, "SLICE_X96Y240", "SLICEL.A6LUT"), ("sw[2]", 1, "SLICE_X96Y240", "SLICEL.B6LUT")], "the conversion changed 2 strap bits"),
+        ("in one table, turned opposite ways", [("sw[0]", 1, "SLICE_X96Y240", "SLICEL.A5LUT"), ("sw[2]", 0, "SLICE_X96Y240", "SLICEL.A6LUT")], "the conversion changed 2 strap bits"),
+        ("of which only one has a place", [("sw[0]", 1, "SLICE_X96Y240", "SLICEL.A5LUT")], "the conversion changed 2 strap bits"),
+        ("at a place that is no look-up table", [("sw[0]", 1, "SLICE_X96Y240", "SLICEL.AFF"), ("sw[2]", 1, "SLICE_X96Y240", "SLICEL.AFF2")], "the conversion changed 2 strap bits"),
+        ("one of them placed twice", [("sw[0]", 1, "SLICE_X96Y240", "SLICEL.A5LUT"), ("sw[0]", 1, "SLICE_X96Y240", "SLICEL.A6LUT")], "some twice or more than"),
+        ("with three places", [("sw[0]", 1, "S", "SLICEL.A5LUT"), ("sw[2]", 1, "S", "SLICEL.A6LUT"), ("sw[1]", 1, "S", "SLICEL.B6LUT")], "some twice or more than")):
+    log(*SW02, cells=cells)
+    rc, out = record()
+    check(rc == 1 and why in out, f"refused: one table where the log has two straps changed, {what}", out[-200:])
+
+# ---- the conversion script against a command model, and its lines as the checker reads them ----
+# test/test_strap_variant.tcl runs flow/fpga/strap_variant.tcl in tclsh with stand-ins for Vivado's
+# commands and leaves the log of each conversion. One of them, which sets one soft switch, is then the
+# log of a record here: the lines that the script prints are the lines that strap_diff.py reads.
+r = subprocess.run(["tclsh", str(ROOT / "test/test_strap_variant.tcl"), f"{p}/tcl"], capture_output=True, text=True)
+check(r.returncode == 0 and "strap variant Tcl model: PASS" in r.stdout,
+      "flow/fpga/strap_variant.tcl against the command model: " + r.stdout.strip().splitlines()[-1] if r.stdout.strip() else "no output",
+      (r.stdout + r.stderr)[-400:])
+(OUT / "conv.log").write_text((OUT / "tcl" / "sw0010.log").read_text().replace("sw0010.bit", "one.bit"))
+rc, out = record()
+rec = json.loads((OUT / "one.strap.json").read_text()) if rc == 0 else {}
+check(rc == 0 and rec.get("straps_as_built", {}).get("sw") == "0000" and rec.get("straps_as_written", {}).get("sw") == "0010"
+      and rec.get("strap_bits_changed") == 1,
+      "the lines the script prints for a conversion are read by strap_diff.py: a record with the soft switches as built and as written", out)
+(OUT / "conv.log").write_text((OUT / "tcl" / "sw1010-shared.log").read_text().replace("sw1010-shared.bit", "one.bit"))
+rc, out = record()
+rec = json.loads((OUT / "one.strap.json").read_text()) if rc == 0 else {}
+check(rc == 0 and rec.get("strap_bits_changed") == 2 and rec.get("strap_pairs_in_one_table") == 1,
+      "the places the script prints for two soft switches in one LUT site are read: two straps, one table", out)
+(OUT / "conv.log").write_text((OUT / "tcl" / "sw1010.log").read_text().replace("sw1010.bit", "one.bit"))
+rc, out = record()
+check(rc == 1 and "1 tables changed, the conversion changed 2 strap bits" in out,
+      "refused: the same two soft switches without their places, against one table", out[-200:])
 
 # ---- the boot ROM image tied to its bitstream ----
 # A bitstream comes hours after its build's hash. Written here at once, it can get the hash's own time

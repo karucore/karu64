@@ -88,6 +88,165 @@ dbg-auth-island-test:
 	grep -Eq 'island check [0-9]+: .*(after a reset|after reset)' $(DBG_AUTH_ISLAND_MUT)-reset/run.log
 	@echo "detected island mutant outstanding_survives_reset: $$(grep -Em1 'island check' $(DBG_AUTH_ISLAND_MUT)-reset/run.log)"
 
+# The island's memories in the form an ASIC gets (dbg/karudbg_island.v):
+# behind their boundary, read data one clock after the address, the ROM the
+# module that flow/asic/island_rom.py writes from the image, its contents as
+# constant logic. test/dbg/tb_island_mem.sv reads and writes both memories on
+# both ports at once and compares every response with its own copy; it runs
+# on the model, on the boundary with the ROM read from the image, on the
+# boundary with the written ROM, and on that with KARU_ASIC and
+# KARU_DBG_AUTH defined. The hostile-response bench runs on the two boundary
+# forms too. The sources are held to the rules of the ASIC front end
+# (flow/asic/lint_decl.py, a strict Verilog-2001 parse); with KARU_ASIC no
+# initial block may be left; with KARU_ASIC and KARU_DBG_AUTH and no ROM the
+# build must stop, and KARU_DBG_ISLAND_MODEL must not get a synthesis past
+# that. The written ROM file must be its owner's only. Five mutants of the boundary's logic must fail; they run
+# without the bench's watch on the ROM port, so that it is a wrong word or a
+# missing response that shows them. Last, the island is synthesised with
+# Yosys as an ASIC build reads it (SYNTHESIS, KARU_ASIC, KARU_DBG_AUTH and
+# the written ROM; a 128-word SRAM, to keep the netlist small) and the bench
+# runs on the netlist: what a tool that ignores initial blocks makes of the
+# ROM still holds the image. A netlist with another image's ROM must fail.
+DBG_ISLAND_MEM_DIR ?= $(BUILD)/dbg/island-mem
+DBG_ISLAND_MEM_RTL = dbg/karudbg_island.v dbg/karudbg_axi.v
+DBG_ISLAND_MEM_ROM = $(DBG_ISLAND_MEM_DIR)/karudbg_island_rom.v
+DBG_ISLAND_MEM_ASIC = -DKARU_ASIC -DKARU_DBG_AUTH -DKARU_DBG_ISLAND_ROM_EXTERNAL
+DBG_ISLAND_MEM_IV = iverilog -g2012 -Irtl -Idbg -s tb_island_mem \
+  -Ptb_island_mem.ROM_HEX='"$(abspath $(DBG_ISLAND_MEM_DIR)/rom.hex)"'
+DBG_ISLAND_MEM_PASS = karudbg island memories: PASS
+# $(call dbg_island_mem_run,name,defines,the ROM's source file if it is not the island's own)
+define dbg_island_mem_run
+	$(DBG_ISLAND_MEM_IV) $(2) -o $(DBG_ISLAND_MEM_DIR)/$(1).vvp test/dbg/tb_island_mem.sv $(DBG_ISLAND_MEM_RTL) $(3)
+	timeout 300 vvp -n $(DBG_ISLAND_MEM_DIR)/$(1).vvp > $(DBG_ISLAND_MEM_DIR)/$(1).log 2>&1 || { tail $(DBG_ISLAND_MEM_DIR)/$(1).log; exit 1; }
+	grep '$(DBG_ISLAND_MEM_PASS)' $(DBG_ISLAND_MEM_DIR)/$(1).log
+endef
+# $(call dbg_island_mem_hostile,name,defines,the ROM's source file)
+define dbg_island_mem_hostile
+	iverilog -g2012 -Irtl -Idbg -s tb_island $(2) -o $(DBG_ISLAND_MEM_DIR)/hostile-$(1).vvp test/dbg/tb_island.sv $(DBG_ISLAND_MEM_RTL) $(3)
+	timeout 120 vvp -n $(DBG_ISLAND_MEM_DIR)/hostile-$(1).vvp > $(DBG_ISLAND_MEM_DIR)/hostile-$(1).log 2>&1 || { tail $(DBG_ISLAND_MEM_DIR)/hostile-$(1).log; exit 1; }
+	grep 'karudbg island: PASS' $(DBG_ISLAND_MEM_DIR)/hostile-$(1).log
+endef
+# $(call dbg_island_mem_netlist,name,the ROM's source file): the netlist, and the bench built on it
+define dbg_island_mem_netlist
+	printf '%s\n' 'read_verilog -DSYNTHESIS $(DBG_ISLAND_MEM_ASIC) -Irtl -Idbg $(DBG_ISLAND_MEM_RTL) $(2)' \
+	  'chparam -set SRAM_END 132096 karudbg_island' 'synth -top karudbg_island -flatten' \
+	  'write_verilog -noattr $(DBG_ISLAND_MEM_DIR)/$(1).v' > $(DBG_ISLAND_MEM_DIR)/$(1).ys
+	timeout 600 yosys -q -l $(DBG_ISLAND_MEM_DIR)/$(1).yosys.log $(DBG_ISLAND_MEM_DIR)/$(1).ys > /dev/null 2>&1 || { tail $(DBG_ISLAND_MEM_DIR)/$(1).yosys.log; exit 1; }
+	test "$$(grep -cwE 'initial|readmemh' $(DBG_ISLAND_MEM_DIR)/$(1).v)" = 0
+	$(DBG_ISLAND_MEM_IV) -Ptb_island_mem.SRAM_WORDS=128 -DTB_ISLAND_NETLIST -o $(DBG_ISLAND_MEM_DIR)/$(1).vvp test/dbg/tb_island_mem.sv $(DBG_ISLAND_MEM_DIR)/$(1).v
+endef
+# $(call dbg_island_mem_mutant,name,sed expression,expected failure text)
+define dbg_island_mem_mutant
+	mkdir -p $(DBG_ISLAND_MEM_DIR)/mut-$(1)
+	sed -e $(2) dbg/karudbg_island.v > $(DBG_ISLAND_MEM_DIR)/mut-$(1)/karudbg_island.v
+	test "$$(diff dbg/karudbg_island.v $(DBG_ISLAND_MEM_DIR)/mut-$(1)/karudbg_island.v | grep -c '^>')" = 1
+	$(DBG_ISLAND_MEM_IV) -DKARU_DBG_ISLAND_SYNC -o $(DBG_ISLAND_MEM_DIR)/mut-$(1)/tb.vvp \
+	  test/dbg/tb_island_mem.sv $(DBG_ISLAND_MEM_DIR)/mut-$(1)/karudbg_island.v dbg/karudbg_axi.v
+	@if timeout 300 vvp -n $(DBG_ISLAND_MEM_DIR)/mut-$(1)/tb.vvp > $(DBG_ISLAND_MEM_DIR)/mut-$(1)/run.log 2>&1; then \
+	  echo 'island memory mutant $(1) NOT detected'; exit 1; fi
+	grep -Eq $(3) $(DBG_ISLAND_MEM_DIR)/mut-$(1)/run.log || { echo 'island memory mutant $(1): unexpected failure'; tail -3 $(DBG_ISLAND_MEM_DIR)/mut-$(1)/run.log; exit 1; }
+	@echo "detected island memory mutant $(1): $$(grep -Em1 'island memory' $(DBG_ISLAND_MEM_DIR)/mut-$(1)/run.log)"
+endef
+.PHONY: dbg-island-mem-test
+dbg-island-mem-test:
+	mkdir -p $(DBG_ISLAND_MEM_DIR)
+	@# an image with gaps of zero words and a word at the ROM's last address
+	python3 -c "import random; r = random.Random(20261221); \
+	  w = ['%016x' % (0 if i % 7 == 3 else r.getrandbits(64) | 1) for i in range(320)]; \
+	  print('\n'.join(w + ['@1fff', '%016x' % (r.getrandbits(64) | 1)]))" > $(DBG_ISLAND_MEM_DIR)/rom.hex
+	python3 flow/asic/island_rom.py $(DBG_ISLAND_MEM_DIR)/rom.hex -o $(DBG_ISLAND_MEM_ROM)
+	python3 flow/asic/island_rom.py $(DBG_ISLAND_MEM_DIR)/rom.hex --check $(DBG_ISLAND_MEM_ROM)
+	@# the file may hold a key: its owner's only, also where a wider file stood before
+	test "$$(stat -c %a $(DBG_ISLAND_MEM_ROM))" = 600
+	printf 'old\n' > $(DBG_ISLAND_MEM_DIR)/wide.v && chmod 644 $(DBG_ISLAND_MEM_DIR)/wide.v
+	python3 flow/asic/island_rom.py $(DBG_ISLAND_MEM_DIR)/rom.hex -o $(DBG_ISLAND_MEM_DIR)/wide.v
+	test "$$(stat -c %a $(DBG_ISLAND_MEM_DIR)/wide.v)" = 600
+	cmp $(DBG_ISLAND_MEM_DIR)/wide.v $(DBG_ISLAND_MEM_ROM)
+	@# another image: one word, the ROM's last. The hostile bench fetches zeros from it.
+	mkdir -p $(DBG_ISLAND_MEM_DIR)/other
+	printf '@1fff\n0000000000000001\n' > $(DBG_ISLAND_MEM_DIR)/other/rom.hex
+	python3 flow/asic/island_rom.py $(DBG_ISLAND_MEM_DIR)/other/rom.hex -o $(DBG_ISLAND_MEM_DIR)/other/karudbg_island_rom.v
+	@# the script refuses a file that is not the image's, one that was edited, an image that is too long, and one that is all zero
+	@if python3 flow/asic/island_rom.py $(DBG_ISLAND_MEM_DIR)/rom.hex --check $(DBG_ISLAND_MEM_DIR)/other/karudbg_island_rom.v 2> $(DBG_ISLAND_MEM_DIR)/refuse.log; then \
+	  echo 'the ROM of another image NOT refused'; exit 1; fi
+	grep -q 'differs from' $(DBG_ISLAND_MEM_DIR)/refuse.log
+	sed 's/default: rdata_o <= 64.h0000000000000000;/default: rdata_o <= 64'"'"'h0000000000000001;/' $(DBG_ISLAND_MEM_ROM) > $(DBG_ISLAND_MEM_DIR)/edited.v
+	@if python3 flow/asic/island_rom.py $(DBG_ISLAND_MEM_DIR)/rom.hex --check $(DBG_ISLAND_MEM_DIR)/edited.v 2> $(DBG_ISLAND_MEM_DIR)/refuse.log; then \
+	  echo 'an edited ROM file NOT refused'; exit 1; fi
+	grep -q 'not as this script writes it' $(DBG_ISLAND_MEM_DIR)/refuse.log
+	@if python3 flow/asic/island_rom.py $(DBG_ISLAND_MEM_DIR)/rom.hex --words 4096 -o $(DBG_ISLAND_MEM_DIR)/short.v 2> $(DBG_ISLAND_MEM_DIR)/refuse.log; then \
+	  echo 'an image longer than the ROM NOT refused'; exit 1; fi
+	grep -q 'outside a ROM of 4096 words' $(DBG_ISLAND_MEM_DIR)/refuse.log
+	printf '0\n0\n' > $(DBG_ISLAND_MEM_DIR)/zero.hex
+	@if python3 flow/asic/island_rom.py $(DBG_ISLAND_MEM_DIR)/zero.hex -o $(DBG_ISLAND_MEM_DIR)/zero.v 2> $(DBG_ISLAND_MEM_DIR)/refuse.log; then \
+	  echo 'an image of zeros NOT refused'; exit 1; fi
+	grep -q 'every word is zero' $(DBG_ISLAND_MEM_DIR)/refuse.log
+	@# the rules of the ASIC front end, on the island and on the written ROM: declarations, then a strict Verilog-2001 parse
+	python3 flow/asic/lint_decl.py $(DBG_ISLAND_MEM_RTL) $(DBG_ISLAND_MEM_ROM) > $(DBG_ISLAND_MEM_DIR)/lint_decl.log 2>&1 || { tail $(DBG_ISLAND_MEM_DIR)/lint_decl.log; exit 1; }
+	grep 'TOTAL decl-init=0  use-before-declare=0  undeclared=0' $(DBG_ISLAND_MEM_DIR)/lint_decl.log
+	iverilog -g2001 -DSYNTHESIS $(DBG_ISLAND_MEM_ASIC) -Irtl -Idbg -s karudbg_island -o /dev/null $(DBG_ISLAND_MEM_RTL) $(DBG_ISLAND_MEM_ROM)
+	iverilog -g2001 -DSYNTHESIS -DKARU_ASIC -Irtl -Idbg -s karudbg_island -o /dev/null $(DBG_ISLAND_MEM_RTL)
+	iverilog -g2001 -Irtl -Idbg -s karudbg_island -o /dev/null $(DBG_ISLAND_MEM_RTL)
+	verilator --lint-only $(LINT_W) -Irtl -Idbg -DKARU_DBG_ISLAND_SYNC --top-module karudbg_island $(DBG_ISLAND_MEM_RTL)
+	verilator --lint-only $(LINT_W) -Irtl -Idbg $(DBG_ISLAND_MEM_ASIC) --top-module karudbg_island $(DBG_ISLAND_MEM_RTL) $(DBG_ISLAND_MEM_ROM)
+	verilator --lint-only $(LINT_W) -Irtl -Idbg -DKARU_ASIC --top-module karudbg_island $(DBG_ISLAND_MEM_RTL)
+	@# no comment line that a tool could take for a directive, but the two that are meant
+	test "$$(grep -cE '^[[:space:]]*//[[:space:]]*(synthesis|synopsys|pragma|cadence|ambit|verilator|translate_o)' dbg/karudbg_island.v)" = 2
+	test "$$(grep -cE '^[[:space:]]*//[[:space:]]*(synthesis|synopsys|pragma|cadence|ambit|verilator|translate_o)' $(DBG_ISLAND_MEM_ROM))" = 0
+	@# KARU_ASIC leaves no initial block, with and without authentication (the model has two: the island's and the ROM module's)
+	test "$$(iverilog -E -DKARU_ASIC -Irtl -Idbg -o /dev/stdout dbg/karudbg_island.v | grep -v '^ *//' | grep -cw initial)" = 0
+	test "$$(iverilog -E $(DBG_ISLAND_MEM_ASIC) -Irtl -Idbg -o /dev/stdout dbg/karudbg_island.v $(DBG_ISLAND_MEM_ROM) | grep -v '^ *//' | grep -cw initial)" = 0
+	test "$$(iverilog -E -Irtl -Idbg -o /dev/stdout dbg/karudbg_island.v | grep -v '^ *//' | grep -cw initial)" = 2
+	@# an ASIC build with authentication and no ROM stops, in each tool, at the name that says what it lacks
+	@if iverilog -g2001 -DKARU_ASIC -DKARU_DBG_AUTH -Irtl -Idbg -s karudbg_island -o /dev/null $(DBG_ISLAND_MEM_RTL) > $(DBG_ISLAND_MEM_DIR)/stop-iverilog.log 2>&1; then \
+	  echo 'Icarus built an ASIC island without its ROM'; exit 1; fi
+	grep -q 'KARU_DBG_ISLAND_ROM_EXTERNAL_is_required_with_KARU_ASIC_and_KARU_DBG_AUTH' $(DBG_ISLAND_MEM_DIR)/stop-iverilog.log
+	@if verilator --lint-only $(LINT_W) -Irtl -Idbg -DKARU_ASIC -DKARU_DBG_AUTH --top-module karudbg_island $(DBG_ISLAND_MEM_RTL) > $(DBG_ISLAND_MEM_DIR)/stop-verilator.log 2>&1; then \
+	  echo 'Verilator built an ASIC island without its ROM'; exit 1; fi
+	grep -q 'KARU_DBG_ISLAND_ROM_EXTERNAL_is_required_with_KARU_ASIC_and_KARU_DBG_AUTH' $(DBG_ISLAND_MEM_DIR)/stop-verilator.log
+	@if yosys -q -p 'read_verilog -DKARU_ASIC -DKARU_DBG_AUTH -Irtl -Idbg $(DBG_ISLAND_MEM_RTL)' > $(DBG_ISLAND_MEM_DIR)/stop-yosys.log 2>&1; then \
+	  echo 'Yosys read an ASIC island without its ROM'; exit 1; fi
+	grep -q 'KARU_DBG_ISLAND_ROM_EXTERNAL_is_required_with_KARU_ASIC_and_KARU_DBG_AUTH' $(DBG_ISLAND_MEM_DIR)/stop-yosys.log
+	@# the simulation's option to keep the model does not take a synthesis past the stop; it does build a simulation
+	@if iverilog -g2001 -DSYNTHESIS -DKARU_ASIC -DKARU_DBG_AUTH -DKARU_DBG_ISLAND_MODEL -Irtl -Idbg -s karudbg_island -o /dev/null $(DBG_ISLAND_MEM_RTL) > $(DBG_ISLAND_MEM_DIR)/stop-model-iverilog.log 2>&1; then \
+	  echo 'KARU_DBG_ISLAND_MODEL took a build with SYNTHESIS past the stop'; exit 1; fi
+	grep -q 'KARU_DBG_ISLAND_ROM_EXTERNAL_is_required_with_KARU_ASIC_and_KARU_DBG_AUTH' $(DBG_ISLAND_MEM_DIR)/stop-model-iverilog.log
+	@if yosys -q -p 'read_verilog -DKARU_ASIC -DKARU_DBG_AUTH -DKARU_DBG_ISLAND_MODEL -Irtl -Idbg $(DBG_ISLAND_MEM_RTL)' > $(DBG_ISLAND_MEM_DIR)/stop-model-yosys.log 2>&1; then \
+	  echo 'KARU_DBG_ISLAND_MODEL took Yosys past the stop'; exit 1; fi
+	grep -q 'KARU_DBG_ISLAND_ROM_EXTERNAL_is_required_with_KARU_ASIC_and_KARU_DBG_AUTH' $(DBG_ISLAND_MEM_DIR)/stop-model-yosys.log
+	iverilog -g2001 -DKARU_ASIC -DKARU_DBG_AUTH -DKARU_DBG_ISLAND_MODEL -Irtl -Idbg -s karudbg_island -o /dev/null $(DBG_ISLAND_MEM_RTL)
+	@# with the define and without the file, and for the SRAM likewise, the island asks for the module by name
+	@if iverilog -g2001 $(DBG_ISLAND_MEM_ASIC) -DKARU_DBG_ISLAND_SRAM_EXTERNAL -Irtl -Idbg -s karudbg_island -o /dev/null $(DBG_ISLAND_MEM_RTL) > $(DBG_ISLAND_MEM_DIR)/external.log 2>&1; then \
+	  echo 'the island built without its memories'; exit 1; fi
+	grep -q 'Unknown module type: karudbg_island_rom' $(DBG_ISLAND_MEM_DIR)/external.log
+	grep -q 'Unknown module type: karudbg_island_sram' $(DBG_ISLAND_MEM_DIR)/external.log
+	$(call dbg_island_mem_run,model,,)
+	$(call dbg_island_mem_run,sync,-DKARU_DBG_ISLAND_SYNC -DTB_ISLAND_SYNC,)
+	$(call dbg_island_mem_run,const,-DKARU_DBG_ISLAND_ROM_EXTERNAL -DTB_ISLAND_SYNC,$(DBG_ISLAND_MEM_ROM))
+	$(call dbg_island_mem_run,asic,$(DBG_ISLAND_MEM_ASIC) -DTB_ISLAND_SYNC,$(DBG_ISLAND_MEM_ROM))
+	grep 'ROM port:' $(DBG_ISLAND_MEM_DIR)/asic.log
+	$(call dbg_island_mem_hostile,sync,-DKARU_DBG_ISLAND_SYNC,)
+	$(call dbg_island_mem_hostile,asic,$(DBG_ISLAND_MEM_ASIC),$(DBG_ISLAND_MEM_DIR)/other/karudbg_island_rom.v)
+	@# the synthesised island: the image is in the netlist; a netlist with another image's ROM fails
+	$(call dbg_island_mem_netlist,netlist,$(DBG_ISLAND_MEM_ROM))
+	timeout 600 vvp -n $(DBG_ISLAND_MEM_DIR)/netlist.vvp > $(DBG_ISLAND_MEM_DIR)/netlist.log 2>&1 || { tail $(DBG_ISLAND_MEM_DIR)/netlist.log; exit 1; }
+	grep '$(DBG_ISLAND_MEM_PASS)' $(DBG_ISLAND_MEM_DIR)/netlist.log
+	$(call dbg_island_mem_netlist,netlist-other,$(DBG_ISLAND_MEM_DIR)/other/karudbg_island_rom.v)
+	@if timeout 600 vvp -n $(DBG_ISLAND_MEM_DIR)/netlist-other.vvp > $(DBG_ISLAND_MEM_DIR)/netlist-other.log 2>&1; then \
+	  echo 'a netlist with the wrong ROM NOT detected'; exit 1; fi
+	grep -Eq 'island memory check [0-9]+: fetch of ROM word' $(DBG_ISLAND_MEM_DIR)/netlist-other.log
+	@echo "detected the wrong ROM in a netlist: $$(grep -Em1 'island memory check' $(DBG_ISLAND_MEM_DIR)/netlist-other.log)"
+	@# a port takes the word that the other port's read fetched
+	$(call dbg_island_mem_mutant,owner,'s/assign i_ready = i_rom_req ? (rom_ph \&\& !rom_d) : 1.b1;/assign i_ready = i_rom_req ? rom_ph : 1'"'"'b1;/','island memory check [0-9]+: (fetch|read) ')
+	@# the flag says the fetch owns a read that the address mux gave to the data port
+	$(call dbg_island_mem_mutant,flag,'s/if (rom_go) rom_d <= d_rom_req;/if (rom_go) rom_d <= !i_rom_req;/','island memory check [0-9]+: (fetch|read) ')
+	@# the fetch's address when both ask, the data port's flag
+	$(call dbg_island_mem_mutant,addr_mux,'s/assign rom_word = d_rom_req ? d_rom_word : i_rom_word;/assign rom_word = i_rom_req ? i_rom_word : d_rom_word;/','island memory check [0-9]+: (fetch|read) ')
+	@# an SRAM read answered in the clock of its address, with the previous read's word
+	$(call dbg_island_mem_mutant,sram_no_wait,'s/assign d_ready = d_rom_req ? (rom_ph \&\& rom_d) : d_sram_rd ? sram_ph : 1.b1;/assign d_ready = d_rom_req ? (rom_ph \&\& rom_d) : 1'"'"'b1;/','island memory check [0-9]+: .*SRAM')
+	@# every byte written, whatever the strobes
+	$(call dbg_island_mem_mutant,byte_enables,'s/[.]be_i(d_be)/.be_i(8'"'"'hff)/','island memory check [0-9]+: .*SRAM word')
+
 .PHONY: dbg-auth-dm-test dbg-auth-open-equiv-test
 dbg-auth-dm-test:
 	mkdir -p $(DBG_AUTH_DIR)
@@ -177,10 +336,13 @@ dbg-auth-core-test: $(DBG_AUTH_CORE_DIR)/Vtb_auth_core
 # Checks on the dmem port and the DMI only (test/dbg/tb_auth_sba_revoke.sv);
 # about 6 s per run, 35 s with the mutants. Each mutant disables the RTL
 # assertion that would see it first, and must be reported by the named
-# bench check and by none of the excluded ones.
+# bench check and by none of the excluded ones. KARU_ASIC is here for the
+# four-state core; the island keeps its memory model (KARU_DBG_ISLAND_MODEL),
+# with the ROM stub read from ROM_HEX. The memories in the form an ASIC gets
+# are the subject of dbg-island-mem-test and dbg-auth-window-island-test.
 DBG_AUTH_SBA_REVOKE_DIR ?= $(BUILD)/dbg/auth-sba-revoke
 DBG_AUTH_SBA_REVOKE_IV = iverilog -g2012 -Irtl -Idbg -DKARU_DBG -DKARU_DBG_AUTH -DKARU_DBG_SBA \
-  -DKARU_NO_V -DKARU_NO_F -DKARU_ASIC -s tb_auth_sba_revoke \
+  -DKARU_NO_V -DKARU_NO_F -DKARU_ASIC -DKARU_DBG_ISLAND_MODEL -s tb_auth_sba_revoke \
   -Ptb_auth_sba_revoke.ROM_HEX='"$(abspath $(DBG_AUTH_CORE_DIR)/rom.hex)"'
 DBG_AUTH_SBA_REVOKE_PASS = karudbg auth SBA revocation: PASS
 # $(call dbg_auth_sba_revoke_mutant,name,patched files,expected check,excluded checks ERE)
@@ -229,8 +391,8 @@ dbg-core-auth-open-test: dbg-core-test
 	cmp $(BUILD)/dbg/core-auth-open/base-summary.txt $(BUILD)/dbg/core-auth-open/auth-summary.txt
 	@echo "PASS lc=OPEN real core identical: $$(cat $(BUILD)/dbg/core-auth-open/auth-summary.txt)"
 
-dbg-auth-test: dbg-auth-unit-test dbg-auth-island-test dbg-auth-dm-test dbg-auth-open-equiv-test dbg-auth-core-test \
- dbg-auth-openocd-test dbg-auth-window-test dbg-auth-window-seed-test dbg-auth-window-noseed-test \
+dbg-auth-test: dbg-auth-unit-test dbg-auth-island-test dbg-island-mem-test dbg-auth-dm-test dbg-auth-open-equiv-test dbg-auth-core-test \
+ dbg-auth-openocd-test dbg-auth-window-test dbg-auth-window-island-test dbg-auth-window-seed-test dbg-auth-window-noseed-test \
  dbg-core-auth-open-test
 
 # Pristine pinned OpenOCD against a KARU_DBG_AUTH JTAG model (contract 2):
@@ -302,6 +464,30 @@ $(DBG_AUTH_WIN_DIR)/Vtb_auth_window: test/dbg/tb_auth_window.sv test/dbg/karudbg
 	timeout 900 verilator --binary --timing -j $(DBG_JOBS) $(DBG_CORE_SIM_FLAGS) -Irtl -Idbg -DKARU_DBG -DKARU_DBG_AUTH -DKARU_ZKR $(DBG_AUTH_CORE_FLAGS) $(LINT_W) \
 	  -GROM_HEX='"$(abspath $(DBG_AUTH_WIN_DIR)/rom.hex)"' \
 	  --Mdir $(DBG_AUTH_WIN_DIR) --top-module tb_auth_window test/dbg/tb_auth_window.sv test/dbg/karudbg_test_ram.sv test/dbg/karudbg_test_seed.v $(DBG_CORE_RTL)
+
+# The same bench and the same ROM with the island's memories in the form an
+# ASIC gets (dbg/karudbg_island.v): behind their boundary, the ROM the module
+# that flow/asic/island_rom.py writes from rom.hex, its contents constant
+# logic, and no initial block behind either memory. The hart starts in that
+# ROM and every check of the bench must hold as on the model. A fetch takes
+# one clock more here, so a poll of seed does too: the bench prints the time,
+# and it must lie in the range that window.c claims.
+DBG_AUTH_WIN_ISLAND_DIR = $(DBG_AUTH_WIN_DIR)/island-rom
+$(DBG_AUTH_WIN_ISLAND_DIR)/karudbg_island_rom.v: $(DBG_AUTH_WIN_DIR)/rom.hex flow/asic/island_rom.py
+	mkdir -p $(DBG_AUTH_WIN_ISLAND_DIR)
+	python3 flow/asic/island_rom.py $< -o $@
+$(DBG_AUTH_WIN_ISLAND_DIR)/Vtb_auth_window: test/dbg/tb_auth_window.sv test/dbg/karudbg_test_ram.sv test/dbg/karudbg_test_seed.v test/dbg/trigger_checker.vh $(DBG_CORE_RTL) $(wildcard dbg/*.vh rtl/*.vh rtl/*.sv) dbg/auth.mk $(DBG_AUTH_WIN_ISLAND_DIR)/karudbg_island_rom.v
+	timeout 900 verilator --binary --timing -j $(DBG_JOBS) $(DBG_CORE_SIM_FLAGS) -Irtl -Idbg -DKARU_DBG -DKARU_DBG_AUTH -DKARU_ZKR $(DBG_AUTH_CORE_FLAGS) $(LINT_W) \
+	  -DKARU_DBG_ISLAND_SYNC -DKARU_DBG_ISLAND_ROM_EXTERNAL \
+	  --Mdir $(DBG_AUTH_WIN_ISLAND_DIR) --top-module tb_auth_window test/dbg/tb_auth_window.sv test/dbg/karudbg_test_ram.sv test/dbg/karudbg_test_seed.v $(DBG_CORE_RTL) \
+	  $(DBG_AUTH_WIN_ISLAND_DIR)/karudbg_island_rom.v
+.PHONY: dbg-auth-window-island-test
+dbg-auth-window-island-test: $(DBG_AUTH_WIN_ISLAND_DIR)/Vtb_auth_window
+	python3 flow/asic/island_rom.py $(DBG_AUTH_WIN_DIR)/rom.hex --check $(DBG_AUTH_WIN_ISLAND_DIR)/karudbg_island_rom.v
+	timeout 900 $< +deadline_addr=$$($(XCHAIN)nm $(DBG_AUTH_WIN_DIR)/rom.elf | awk '$$3=="deadline"{print $$1}') $(DBG_AUTH_POLL_ARGS) \
+	  > $(DBG_AUTH_WIN_ISLAND_DIR)/run.log 2>&1 || { tail -20 $(DBG_AUTH_WIN_ISLAND_DIR)/run.log; exit 1; }
+	grep 'seed polling: one poll' $(DBG_AUTH_WIN_ISLAND_DIR)/run.log
+	grep 'karudbg auth window ROM: PASS' $(DBG_AUTH_WIN_ISLAND_DIR)/run.log
 
 # The polling limit on the real core. With the ROM's own TRNG_TRIES the
 # limit is far beyond the simulation window, so a source that never delivers

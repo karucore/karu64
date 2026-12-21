@@ -2463,17 +2463,21 @@ vcu118_ddr.bit:	mig-vcu118 $(VCU118_FUBOOT_HEX) | $(BUILD)
 	$(VCU118_ROM_RECORD_AFTER)
 
 #	A second image from the routed design of the last build, different only
-#	in the soft straps of the entropy source (flow/fpga/karu_softstrap.v):
-#	the lane seed delivers, the spacing floor, the rings that run outside
-#	test mode. Nothing is placed or routed again, so the variant has the
+#	in soft straps (flow/fpga/karu_softstrap.v): those of the entropy source
+#	(the lane seed delivers, the spacing floor, the rings that run outside
+#	test mode) and the soft switches of the board top, which are ORed with
+#	SW12. Nothing is placed or routed again, so the variant has the
 #	rings of the image it comes from, wire for wire. Two bitstreams are
 #	written (the checkpoint's own, for comparison, and the variant); the time
 #	is that of opening the checkpoint and writing them, not yet measured on a
 #	full image.
 #	    make vcu118-strap-variant STRAP_KSHIFT=2		# k at least 64
 #	    make vcu118-strap-variant STRAP_RINGS=0x3f		# the references on
+#	    make vcu118-strap-variant STRAP_SW=1010			# as SW12 on, off, on, off
 #	STRAP_LANE 0..3, STRAP_KSHIFT 0..3 (k at least 16 << n), STRAP_RINGS a
-#	mask (bit r: ring r; 0..3 the lanes, 4 and 5 the references). One not
+#	mask (bit r: ring r; 0..3 the lanes, 4 and 5 the references), STRAP_SW
+#	four digits for SW12's positions 1 2 3 4 (1 = on): the variant behaves
+#	as the image does with those switches on, whatever SW12 adds. One not
 #	given stays as built. The image is $(BUILD)/vcu118_ddr$(STRAP_TAG).bit,
 #	mode 0600 like the one it comes from (it holds the same key). The
 #	conversion also writes the checkpoint's own bitstream again, and
@@ -2485,7 +2489,7 @@ vcu118_ddr.bit:	mig-vcu118 $(VCU118_FUBOOT_HEX) | $(BUILD)
 #	checkpoint, variant and log by their hashes. The variant needs its own
 #	authentication record and bundle before it goes to a board
 #	(vcu118-strap-bundle).
-STRAP_TAG ?= $(if $(STRAP_LANE),-lane$(STRAP_LANE))$(if $(STRAP_KSHIFT),-k$(STRAP_KSHIFT))$(if $(STRAP_RINGS),-rings$(STRAP_RINGS))
+STRAP_TAG ?= $(if $(STRAP_LANE),-lane$(STRAP_LANE))$(if $(STRAP_KSHIFT),-k$(STRAP_KSHIFT))$(if $(STRAP_RINGS),-rings$(STRAP_RINGS))$(if $(STRAP_SW),-sw$(STRAP_SW))
 STRAP_BIT = $(abspath $(BUILD))/vcu118_ddr$(STRAP_TAG).bit
 STRAP_LOG = $(abspath $(BUILD))/vcu118_ddr_strap$(STRAP_TAG).log
 #	the same files as the bundle names them, relative to the repository
@@ -2493,12 +2497,13 @@ STRAP_BIT_REL = $(BUILD)/vcu118_ddr$(STRAP_TAG).bit
 STRAP_RECORD = $(BUILD)/vcu118_ddr$(STRAP_TAG).strap.json
 .PHONY: vcu118-strap-variant
 vcu118-strap-variant:
-	@test -n "$(STRAP_TAG)" || { echo "ERROR: give STRAP_LANE, STRAP_KSHIFT or STRAP_RINGS"; exit 1; }
+	@test -n "$(STRAP_TAG)" || { echo "ERROR: give STRAP_LANE, STRAP_KSHIFT, STRAP_RINGS or STRAP_SW"; exit 1; }
 	@test -f "$(abspath $(BUILD))/vcu118_ddr_route.dcp" -a -f "$(abspath $(BUILD))/vcu118_ddr.bit" \
 		|| { echo "ERROR: no routed design and image in $(BUILD): build the image first"; exit 1; }
 	@rm -f "$(STRAP_RECORD)"
 	umask 077; $(VIVADO_RUN) KARU_STRAP_DCP="$(abspath $(BUILD))/vcu118_ddr_route.dcp" KARU_STRAP_OUT="$(STRAP_BIT)" \
 		KARU_STRAP_LANE="$(STRAP_LANE)" KARU_STRAP_KSHIFT="$(STRAP_KSHIFT)" KARU_STRAP_RINGS="$(STRAP_RINGS)" \
+		KARU_STRAP_SW="$(STRAP_SW)" \
 		vivado -mode batch -nojournal -log "$(STRAP_LOG)" -source "$(VIVADO_FPGA_SRC)/strap_variant.tcl"
 	@grep '^KARU_STRAP' "$(STRAP_LOG)"
 	umask 077; python3 flow/strap_diff.py record --image "$(BUILD)/vcu118_ddr.bit" --base "$(STRAP_BIT).base.bit" \
@@ -2536,11 +2541,30 @@ vcu118-strap-bundle:
 	@! tar -tzf "$(BUILD)/vcu118_programming$(STRAP_TAG).tgz" | grep -v '^$(BUILD)/' \
 		|| { echo "ERROR: a member of the bundle is not under $(BUILD)/"; exit 1; }
 
+#	The switch settings of a board test as strap variants, each with its
+#	programming bundle, so that the test programs a variant where it would
+#	have set SW12 (dbg/BOARD_TEST_PLAN.md section 3). SW12 then stays all
+#	off. The digits are SW12's positions 1 2 3 4:
+#	    1010  AUTH with the hold        1000  AUTH without the hold
+#	    1100  DISABLED                  0001  OPEN, entropy source off
+#	    1011  AUTH with the hold, entropy source off
+#	Needs the routed design and the image of the last build, as
+#	vcu118-strap-variant does. Each setting opens the checkpoint again.
+STRAP_SW_SET ?= 1010 1000 1100 0001 1011
+.PHONY: vcu118-switch-variants
+vcu118-switch-variants:
+	@set -e; for s in $(STRAP_SW_SET); do \
+		$(MAKE) vcu118-strap-variant STRAP_SW=$$s STRAP_LANE= STRAP_KSHIFT= STRAP_RINGS= STRAP_TAG=-sw$$s; \
+		$(MAKE) vcu118-strap-bundle STRAP_SW=$$s STRAP_LANE= STRAP_KSHIFT= STRAP_RINGS= STRAP_TAG=-sw$$s; \
+	done
+	@cd "$(BUILD)" && sha256sum $(foreach s,$(STRAP_SW_SET),vcu118_ddr-sw$(s).bit vcu118_programming-sw$(s).tgz)
+
 #	The checks of the strap-variant flow, without Vivado and without an image:
 #	flow/strap_diff.py and flow/rom_record.py on generated files with the
-#	structure of a VCU118 bitstream, and the record steps of every image
-#	recipe, in this file's text and in dry runs (test/test_strap_flow.py).
-#	Seconds.
+#	structure of a VCU118 bitstream, flow/fpga/strap_variant.tcl in tclsh
+#	against a model of Vivado's commands (test/test_strap_variant.tcl), and
+#	the record steps of every image recipe, in this file's text and in dry
+#	runs (test/test_strap_flow.py). Seconds.
 .PHONY: strap-flow-test
 strap-flow-test: | $(BUILD)
 	python3 test/test_strap_flow.py --out $(BUILD)/strap-flow > $(BUILD)/strap-flow-test.log 2>&1 \

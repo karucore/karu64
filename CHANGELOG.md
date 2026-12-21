@@ -6,12 +6,136 @@ yet; unreleased changes appear first, followed by merged checkpoints.
 
 ## [Unreleased]
 
+### Tested — VCU118 image `50955c3b…` on the board (2026-12-21): stages B, C, D, G and F
+
+- With SW12 all off, unattended: Linux with `seed` and three software
+  reboots (B), the debugger phases in `OPEN` and a 10-minute soak (C), the
+  noise captures and the five induced health-test failures (D, G), the
+  clean detach, the on-board acceptance and a kernel breakpoint (F). All
+  pass, with the two known exceptions: translation with pristine OpenOCD,
+  and the OpenSSL matrix's 600 s limit, completed afterwards (92 pairs,
+  none missing or bad). Every `mentropystat` reading is `0x1` with 0
+  failures. Record: `dbg/BOARD_ACCEPTANCE-2026-12-21.md`.
+- **Not an acceptance of the image.** Stage E (authentication) and stage A
+  (boot with the entropy source off) need switch settings and were not
+  run: no board session has authenticated with this image's key.
+  `20f8b265…` stays the last accepted image.
+- Corrected: `fbd836fa…` was on the board once, on 2026-12-18 (a boot to
+  Linux, `linux_zkr.py` 3 of 3); the documents said it never was.
+
+### Changed — the island ROM and SRAM have a form that an ASIC can build
+
+- **Why.** The island ROM holds the hart's reset code when `KARU_DBG_AUTH`
+  is on, and it was an array loaded by an `initial` block. Synthesis for an
+  ASIC ignores that block (the equivalence checker of the ASIC integration
+  reported it, 2026-12-18), so the ROM would have come out empty and the hart
+  would have had nothing to run. Until now this was a handoff obligation
+  only.
+- **RTL.** `dbg/karudbg_island.v`: with `KARU_ASIC` the two memories are the
+  modules `karudbg_island_rom` and `karudbg_island_sram`, each with one port
+  and read data one clock after the address, and the file has no `initial`
+  block. The island waits the extra clock and shares the ROM's port between
+  fetches and data reads (the data port first when both ask; a fetch waits
+  four clocks at most). The ROM is a source file of its own
+  (`KARU_DBG_ISLAND_ROM_EXTERNAL`): the new `flow/asic/island_rom.py` writes
+  it from the ROM image, with the contents as one case statement, or the
+  integration supplies it around a ROM macro. The SRAM is plain RTL in the
+  island's file, or the integration's (`KARU_DBG_ISLAND_SRAM_EXTERNAL`). A
+  build with `KARU_ASIC` and `KARU_DBG_AUTH` and no ROM stops at an include
+  of a file whose name says what is missing. Simulation and FPGA builds keep
+  the model, with the same logic as before; `KARU_DBG_ISLAND_MODEL` keeps it
+  under `KARU_ASIC`, which the two four-state SBA revocation builds use,
+  and does nothing when `SYNTHESIS` is defined, so it cannot take a
+  synthesis past that stop. The written ROM file may hold a key: the script
+  writes it with mode 0600.
+- **Portability.** The options are flag defines and the memories are source
+  files: no define carries a string, no include takes a macro on a path that
+  works, no `ifdef` cuts a statement. The island's file and the written ROM
+  pass `flow/asic/lint_decl.py` (0 findings) and strict `iverilog -g2001`
+  parses with and without the ASIC defines. `flow/asic/README.md` now lists
+  the rules for every RTL change, each with the check that holds it, or
+  "review" where no tool here does.
+- **Tests.** `make dbg-island-mem-test` (new bench
+  `test/dbg/tb_island_mem.sv`: 5464 checks on the model and 5466 on each of
+  three boundary forms, where it also watches the ROM's port; the
+  hostile-response bench on the boundary forms; the front-end lints; the
+  stop without a ROM in Icarus, Verilator and Yosys, also with
+  `KARU_DBG_ISLAND_MODEL`; the written file's mode; a Yosys netlist of the
+  ASIC form simulated with the bench, 5464 checks, and one with another
+  image's ROM that must fail; five mutants) and
+  `make dbg-auth-window-island-test` (the real core starts in the written
+  ROM and the window bench's 129 checks hold; one poll of `seed` takes 59
+  clocks, 53 on the model). Both are in `dbg-auth-test`.
+- **Benches.** Two latent assumptions showed with the new timing and are
+  removed: `tb_island.sv` looked for a response beat before the hostile
+  responder had made its move in the cycle, and `tb_auth_window.sv` compared
+  the last poll's distance to the deadline as unsigned although the poll may
+  start just after it.
+- **Not done.** No ASIC tool and no FPGA tool has read the new form, and no
+  memory macro has been behind the two modules. Lemmas C9 and C9own are
+  proofs of the model; the boundary's wait states are covered by simulation
+  only. The maintained ASIC source list selects base debug, without
+  `KARU_DBG_AUTH`, and that design has no island.
+- **Docs.** `flow/asic/README.md` (rules for every RTL change, handoff
+  obligations, a section on the island memories), `dbg/README.md`,
+  `doc/debug-auth-plan.md`.
+
+### Added — soft switches: SW12's settings as strap variants of the VCU118 image
+
+- **Why.** SW12's switches are small and hard to reach, and a board test
+  needed five settings besides all off. A setting is now a bitstream, programmed
+  by JTAG, and SW12 stays all off.
+- **RTL** (`flow/fpga/vcu118_ddr_top.v`). Four soft straps
+  (`karu_softstrap`, `g_strap_sw[0]` to `[3]`), built 0, each ORed with
+  its switch behind the switch's two registers. Lifecycle, hold and
+  "entropy source off" read the result. With the soft switches 0, as
+  built, the image reads SW12 as before. A soft switch only adds to SW12:
+  it takes no switch back.
+- **Flow.** `make vcu118-strap-variant STRAP_SW=1010` writes the variant
+  that behaves as SW12 on, off, on, off (four digits, positions 1 to 4;
+  file tag `-sw1010`); `make vcu118-switch-variants` makes the five
+  settings of the board test plan (`1010`, `1000`, `1100`, `0001`, `1011`),
+  each with its bundle. `KARU_STRAP` lines and a variant's record name
+  the soft switches (`sw=`; record format `karu64-strap-variant-3`). The
+  conversion refuses the checkpoint of an image without soft switches.
+  The image build now reads the straps after `opt_design` as well as
+  after routing, so a strap that the tools did not keep stops the build
+  early.
+- **Tests.** `make dbg-switch-strap-test` (new, in the gate): on the
+  parsed netlist of the top, each strap is its switch, through two
+  registers, ORed with its soft switch, for all 256 values; ten mutants
+  fail it. `make strap-flow-test`: 98 checks (was 70), now with
+  `flow/fpga/strap_variant.tcl` run in `tclsh` against a model of
+  Vivado's commands (`test/test_strap_variant.tcl`, 18 checks) and its
+  logs read by `flow/strap_diff.py`. The top parses with Yosys in six
+  combinations of `KARU_DBG`, `KARU_DBG_AUTH` and `KARU_ZKR`.
+- **The variant check and tables side by side** (`flow/strap_diff.py`).
+  A variant that sets several soft switches changes several look-up
+  tables, which the tool may place next to each other. The check refused
+  more than 16 changed bits side by side in a frame; it now takes the
+  changed bytes as columns and counts whole and half tables side by side.
+  The count is exact: one table for each strap. Two straps in the two
+  halves of one look-up table, turned the same way, are one whole table,
+  and the checker expects exactly that, one table less and a whole one,
+  for each pair that the conversion's log places so (`KARU_STRAP_CELL`
+  lines, new, from the cells' `LOC` and `BEL`; a tool that gives no such
+  property gives no line). Two half tables of different sites side by
+  side, turned the same way, are still refused.
+- **Not done.** No image has been built from these sources, Vivado has
+  not read them, and the gate (`make dbg-test`) has not run with them.
+  The command model does not show that Vivado keeps and finds the four
+  cells; the image build checks that. The variant flow has run on a small
+  real design only, and no variant has been programmed into a board.
+- **Docs.** [FPGA guide](doc/fpga.md), [board test plan](dbg/BOARD_TEST_PLAN.md)
+  (section 3: the variant for each setting), the
+  [harness README](test/dbg/board/README.md) (the cases' variants).
+
 ### Built — VCU118 image `50955c3b…` (2026-12-20), for a board test
 
 - A `make` build from start to end of `fd80eb2` with the two edits below
   (the AES key expansion's round number, a comment in the island), with
-  the key of `fbd836fa…` (fingerprint `13fb308a540f01b5`). **Not yet
-  tested on the board.** It replaces `fbd836fa…`.
+  the key of `fbd836fa…` (fingerprint `13fb308a540f01b5`). On the board on
+  2026-12-21 (entry above). It replaces `fbd836fa…`.
 - The first build with `karu_route_rosc`: the 42 ring and latch nets were
   routed first and were unchanged at the end; lane 0's divider is at 68 %,
   like the reference rings.
@@ -53,8 +177,9 @@ yet; unreleased changes appear first, followed by merged checkpoints.
 ### Built — VCU118 image `fbd836fa…` (2026-12-18), for a board test
 
 - The sources of `a8fad76` with a new authentication key (fingerprint
-  `13fb308a540f01b5`). **Superseded by `50955c3b…` (above); never tested
-  on the board.**
+  `13fb308a540f01b5`). **Superseded by `50955c3b…` (above).** On the
+  board once, on 2026-12-18: a boot to Linux and `linux_zkr.py` 3 of 3,
+  nothing else.
 - The `make` build stopped at the routed check of the counters: lane 0's
   divider at 99 % of a limit of 80 %. The image was completed by hand from
   that build's placement, with the rings and the dividers' latch outputs

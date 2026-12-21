@@ -313,8 +313,11 @@ module tb_island;
             for (n = 0; n < 8; n = n + 1) begin
                 // Present the next address in the cycle the final R beat of
                 // the current read is visible, so both handshakes can share
-                // one edge.
-                t = 0; while (!drvalid && t < 50) begin @(negedge clk); t = t + 1; end
+                // one edge. The beat is looked for after the hostile
+                // responder has made its move in this cycle (#0.01 after the
+                // edge): the junk it leaves standing from the cycle before
+                // an external read was accepted is not that read's beat.
+                t = 0; #0.02; while (!drvalid && t < 50) begin @(negedge clk); #0.02; t = t + 1; end
                 if (n < 7) begin darvalid = 1; daraddr = addrs[n + 1]; end
                 @(posedge clk);
                 if (n < 7) begin

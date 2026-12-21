@@ -25,7 +25,8 @@ It has:
 - full debug: autoexec, two address triggers and SBA, reached through the
   USER4 BSCAN tunnel ([karudbg integration](#optional-karudbg-integration));
 - debug authentication: the lifecycle and the boot hold on DIP switch
-  SW12, the window ROM in the boot island, a SHA3-256 MAC under a key shared
+  SW12, each with a soft switch in the bitstream, the window ROM in the
+  boot island, a SHA3-256 MAC under a key shared
   with the debugger host (algorithm `0x04`), and a hardware limit on the
   window of 2³¹ clocks (28.6 s) behind the ROM's own 2³⁰ (14.3 s);
 - Zkr: the `seed` CSR and the ring-oscillator entropy source. `seed`
@@ -50,11 +51,12 @@ address translation fails with known walker results, the OpenSSL matrix
 needs its completion phase, and five authentication cases were not run.
 The image `50955c3b…` (2026-12-20, a `make` build of `fd80eb2` and the
 AES key-expansion edit committed after it, with a new authentication key)
-is built for a board test and not yet tested on the board. The flow routed
-its rings and latch outputs first
+passed stages B, C, D, G and F on the board on 2026-12-21
+([record](../dbg/BOARD_ACCEPTANCE-2026-12-21.md)); authentication (stage
+E) and the boot with the entropy source off (stage A) were not run on it.
+The flow routed its rings and latch outputs first
 ([measurements](../dbg/MEASUREMENTS.md#fpga-image--2026-12-20)). It
-replaces `fbd836fa…` (2026-12-18), which was completed by hand and never
-reached the board.
+replaces `fbd836fa…` (2026-12-18), which was completed by hand.
 The OpenOCD and boot/detach findings are in
 [the campaign record](../dbg/BOARD_ACCEPTANCE.md).
 [The board test plan](../dbg/BOARD_TEST_PLAN.md) has the procedure. The
@@ -397,6 +399,29 @@ instruction-memory latency.
   useful first control, because the boot then does not depend on the
   entropy source at all. With positions 1 and 3 on the hart is held in
   reset until a debugger asks, by design: that is not a hang.
+
+  **Soft switches.** Each position also has a soft switch: a constant in
+  a look-up table (a [soft strap](#soft-straps), `g_strap_sw[0]` to `[3]`
+  in `vcu118_ddr_top.v`), ORed with the switch behind the switch's two
+  registers. The image is built with all four 0 and reads SW12 alone.
+  `make vcu118-strap-variant STRAP_SW=1010` writes a strap variant of
+  the image that behaves as the image does with positions 1 and 3 on; the
+  four digits are positions 1 to 4, 1 for on. A board test therefore
+  selects a switch setting by programming a variant, which is also the
+  power-on that samples the straps, and SW12 stays all off.
+  `make vcu118-switch-variants` makes the five settings of the
+  [board test plan](../dbg/BOARD_TEST_PLAN.md#3-switches), each with its
+  programming bundle. A soft switch only adds to SW12. It cannot take
+  back a switch that is on: `DISABLED` on SW12 holds for every variant.
+  `mdbgauth` shows the lifecycle and the hold as the design reads them,
+  not which of the two set a bit; position 4 shows only in what the
+  entropy source does. A variant is a
+  bitstream, so whoever can program the FPGA chooses it, as they could
+  program any other image; the key and the island ROM are those of the
+  image. `make dbg-switch-strap-test` checks the wiring on the parsed
+  netlist of the top, for all 256 values of the eight bits, with ten
+  mutants. No strap variant has been programmed into a board yet, and no
+  image with soft switches has been built.
 - **Entropy source and Zkr (`KARU_ZKR`).** The core gains the `seed` CSR,
   `mseccfg` with `SSEED` and `USEED`, and three custom M-mode CSRs. Behind them:
   - `flow/fpga/karu_rosc_rng.v`: six free-running inverter rings, each
@@ -582,8 +607,9 @@ instruction-memory latency.
     `BIST`. It also works on a source that has failed its tests for good
     (`seed` then reports `DEAD`), which is when raw samples are most
     needed. The header of `rtl/karu_entropy.v` has the fields.
-  - **Soft straps** (`flow/fpga/karu_softstrap.v`). Three settings of the
-    entropy source are constants held in look-up tables, so that they can
+  - <a id="soft-straps"></a>**Soft straps** (`flow/fpga/karu_softstrap.v`).
+    Three settings of the entropy source, and the four soft switches of
+    the board top, are constants held in look-up tables, so that they can
     be changed in the routed design without placing or routing anything
     again, the rings included:
 
@@ -592,15 +618,21 @@ instruction-memory latency.
     | the lane whose bits `seed` delivers | 0, the 3-stage ring | `STRAP_LANE`, 0 to 3 |
     | the spacing floor, k at least 16 << n | n = 0: k = 16 | `STRAP_KSHIFT`, 0 to 3 |
     | the rings that run outside test mode (bit r is ring r; 0 to 3 the lanes, 4 and 5 the references) | `0x0f`: the four lanes, the references off | `STRAP_RINGS` |
+    | the soft switches, ORed with SW12 (straps on DIP switch SW12, above) | `0000`: SW12 alone | `STRAP_SW`, four digits for positions 1 to 4 |
 
     Software cannot change a strap. The image build prints the straps
-    after routing (`KARU_STRAP`).
+    after `opt_design` and after routing (`KARU_STRAP`, with `sw=0000`);
+    it stops at the first of the two if a strap's look-up table is not in
+    the design.
     `make vcu118-strap-variant STRAP_KSHIFT=2` (or `STRAP_LANE=`,
-    `STRAP_RINGS=0x3f`) opens the routed checkpoint of the last build,
+    `STRAP_RINGS=0x3f`, `STRAP_SW=1010`) opens the routed checkpoint of the
+    last build,
     sets the look-up tables (`flow/fpga/strap_variant.tcl`) and writes a
-    second bitstream, `_build/vcu118_ddr-k2.bit` for that example; a strap
-    not given stays as built. It refuses a ring mask without the lane that
-    `seed` delivers, before it writes anything. It also writes the
+    second bitstream, `_build/vcu118_ddr-k2.bit` for that example
+    (`-sw1010` for the soft switches); a strap not given stays as built.
+    It refuses a ring mask without the lane that `seed` delivers, and a
+    checkpoint of an image without the soft switches, before it writes
+    anything. It also writes the
     checkpoint's own bitstream again. `flow/strap_diff.py` reads the
     bitstreams as header, configuration packets and frame data. The
     rewritten bitstream must have the image's payload byte for byte, so
@@ -608,7 +640,15 @@ instruction-memory latency.
     only in whole strap tables (four 16-bit parts in consecutive frames),
     in half tables where the tool has put a strap into a look-up table
     beside another function (four 8-bit parts), in the check bits of those
-    frames, and in CRC words behind them. The check bits are the 48 of
+    frames, and in CRC words behind them. Tables may lie side by side in
+    the same frames. There must be as many tables as strap bits changed.
+    Two straps that the tool has placed in the two halves of one look-up
+    table and that turn the same way are one whole table: the conversion
+    prints the site of each changed strap (`KARU_STRAP_CELL`, the cell's
+    `LOC` and `BEL`), and for each such pair in the log the checker
+    expects one table less and a whole table. The count is exact either
+    way. Two half tables of different sites side by side, turned the same
+    way, cannot be told from one table and are refused. The check bits are the 48 of
     each frame in word 45 and the low half of word 46; the checker
     recomputes them, with the code of Project X-Ray, in every frame that
     differs, and they must be right in both files. That code matched
@@ -646,8 +686,13 @@ instruction-memory latency.
     of its four frames recomputed and right; and one that changes three,
     each a whole table), a wrong variant refused, and a mask without lane 0
     refused before anything was written.
-    `make strap-flow-test` (70 checks) runs the checks of `strap_diff.py`
-    and `rom_record.py` on generated files, and checks with `make -n` that
+    `make strap-flow-test` (98 checks) runs the checks of `strap_diff.py`
+    and `rom_record.py` on generated files, runs `strap_variant.tcl` in
+    `tclsh` against a model of Vivado's commands
+    (`test/test_strap_variant.tcl`, 18 checks: the report, conversions
+    with and without soft switches, the places of changed straps, the
+    refusals) and gives the log of one
+    of those conversions to `strap_diff.py`, and checks with `make -n` that
     every image target, the debug image included, hashes and records in
     the right order in both modes; the dry runs read stand-ins, in the
     test's own output directory, for the boot files from beside the
@@ -771,8 +816,10 @@ instruction-memory latency.
   against its Python copy, and 113 mutants),
   `make ddr-noise-burst-test` (the registers of both blocks through the
   SoC's bus decode; eight mutants), `make strap-flow-test` (the checks
-  of a strap variant on generated bitstreams, and the record steps of the
-  image recipes; 70 checks) and `make zkr-test-spike` (the access table
+  of a strap variant on generated bitstreams, the conversion script
+  against a command model, and the record steps of the image recipes; 98
+  checks), `make dbg-switch-strap-test` (the board top's switch straps
+  and soft switches) and `make zkr-test-spike` (the access table
   on Spike); all but the last are in the list of `make dbg-test`.
   The combined gate passed on the current sources on 2026-11-21 at
   16:02 UTC (475 inputs;
@@ -884,7 +931,8 @@ instruction-memory latency.
   is tested on `karudbg_core`: `dbg-auth-window-seed-test` runs the window
   bench with the nonce read from `seed`, as this image's ROM does. For the
   board, `test/dbg/board/auth_phase.py` runs the exchange through OpenOCD,
-  one case per switch setting; `make dbg-board-auth-rehearsal-test` (in
+  one case per switch setting (SW12, or a strap variant with the setting
+  in its soft switches); `make dbg-board-auth-rehearsal-test` (in
   `make dbg-test`) rehearses it with pristine OpenOCD against the simulated
   target and the real window ROM. [The board test plan](../dbg/BOARD_TEST_PLAN.md)
   has the order of work for the first session.
