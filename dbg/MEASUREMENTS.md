@@ -212,8 +212,8 @@ as before.
 ## FPGA image — 2026-12-21
 
 Bitstream `5737b8e19e7c869b276501c2f4f9d0d4c109aedb1604890a4865d3359ec4a5d7`,
-for a board test, with five switch variants. **Not yet tested on the
-board.** It replaces `50955c3b…` ([2026-12-20](#fpga-image--2026-12-20)),
+with five switch variants. **Board-tested and accepted with documented
+exceptions** on 2026-12-22 ([record](BOARD_ACCEPTANCE-2026-12-22.md)). It replaces `50955c3b…` ([2026-12-20](#fpga-image--2026-12-20)),
 and it is the first image with soft switches.
 
 - **Build.** `make vcu118-ddr-sgmii-rom-rva23s64-dbg VIVADO_THREADS=8`,

@@ -4,8 +4,8 @@ karudbg is the opt-in implementation targeting RISC-V Debug 1.0 for Karu.
 It lives in `karu64/dbg/` and is maintained as part of the karu64
 repository. This document tracks the implementation, testing plan and
 acceptance evidence. The opt-in RTL and simulation targets pass the
-functional gates below. VCU118 debug image `20f8b265…` is board-tested
-([record](BOARD_ACCEPTANCE-2026-11-23.md)); the OpenOCD and boot/detach
+functional gates below. VCU118 debug image `5737b8e1…` is board-tested
+([record](BOARD_ACCEPTANCE-2026-12-22.md)); the OpenOCD and boot/detach
 findings are in [the campaign record](BOARD_ACCEPTANCE.md). A Debug 1.0
 compliance claim remains pending.
 
@@ -41,7 +41,10 @@ passed on the sources of 2026-11-21 (16:02 UTC), which have one ring for
 `seed`, the reference rings, the dividers and counters, the meter, the soft
 straps and the strap-variant flow with its records. The one-ring image
 `20f8b265…` is built from those and board-accepted
-([record](BOARD_ACCEPTANCE-2026-11-23.md)). The earlier
+([record](BOARD_ACCEPTANCE-2026-11-23.md)). The current image
+`5737b8e1…` is built from `a2ee98a`, on which the combined gate has not
+completed: the targets affected by its changes were run on their own, and
+the image is accepted on the board. The earlier
 image `ddb168e1…` was
 built from the sources of 2026-11-19, on which the gate passed. At commit
 `ace91d5`, which added the board-test scripts of 2026-11-20, the gate
@@ -52,9 +55,9 @@ Of the authentication milestones ([plan](../doc/debug-auth-plan.md)), A0,
 A1, A5 and A6 are done; A2 (the FPGA ROM verifies a SHA3-256 MAC,
 algorithm `0x04`; the production verifier awaits decision D3), A3 (formal:
 two findings open) and A4 (simulation: general four-state runs and some
-scenarios open) are partial. The VCU118 debug image `20f8b265…` meets
-timing at 75 MHz ([measurements](MEASUREMENTS.md#fpga-image--2026-11-21))
-and is board-tested ([record](BOARD_ACCEPTANCE-2026-11-23.md)). The Yosys
+scenarios open) are partial. The VCU118 debug image `5737b8e1…` meets
+timing at 75 MHz ([measurements](MEASUREMENTS.md#fpga-image--2026-12-21))
+and is board-tested ([record](BOARD_ACCEPTANCE-2026-12-22.md)). The Yosys
 area and 200 MHz timing rows are of the RTL of 2026-11-18
 ([measurements](MEASUREMENTS.md#mapped-area-and-200-mhz-timing--2026-11-18)),
 before the authentication block lost its TRNG port and gained the window
@@ -133,14 +136,14 @@ items; a documented design choice alone does not close an implementation item.
   the debug image: implemented, simulated and built; the functional and
   formal gates passed on the sources of 2026-11-19
   ([record](#current-combined-validation-record)).
-- [x] Board acceptance of the current debug image `20f8b265…`, following
+- [x] Board acceptance of the current debug image `5737b8e1…`, following
   [the board test plan](BOARD_TEST_PLAN.md): boot through the island ROM,
   Zkr in U-Boot and Linux, software reboot, the debug campaign, the noise
-  captures, the health tests, the Linux and KVM regression and the
-  authentication cases; accepted with documented exceptions (translation
-  fails with the known OpenOCD walker results, the OpenSSL matrix needs
-  its completion phase, five authentication cases were not run). See the
-  [acceptance record](BOARD_ACCEPTANCE-2026-11-23.md).
+  captures, the health tests, the Linux and KVM regression, all twelve
+  authentication cases and the boot with the entropy source off; accepted
+  with documented exceptions (translation fails with the known OpenOCD
+  walker results, the OpenSSL matrix needs its completion phase). See the
+  [acceptance record](BOARD_ACCEPTANCE-2026-12-22.md).
 - [x] One ring for `seed` and the measurement of that ring's own jitter
   ([Zkr follow-up plan, Z7](../doc/zkr-followup-plan.md#z7-one-ring-for-seed-and-the-measurement-of-its-own-jitter)):
   the one-lane entropy block, two reference rings, a counter behind a
@@ -1895,7 +1898,7 @@ scope and the remaining technology-specific obligations.
   separately; FPGA success does not establish silicon CDC/DFT/timing signoff.
   On the board the physical operations, actual UART MMIO, the Linux
   regression and both KVM guests pass with the current image
-  ([record](BOARD_ACCEPTANCE-2026-11-20.md)). Exact device-access
+  ([record](BOARD_ACCEPTANCE-2026-12-22.md)). Exact device-access
   counts remain simulation evidence; the board has no counted-MMIO fixture.
 - [x] **E4.9** Update the implemented contract, requirements-to-tests map,
   measurements, handoff and tool instructions as features land. Keep unmet

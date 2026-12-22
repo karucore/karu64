@@ -8,12 +8,15 @@ traces and results are written to an artifact directory under `_build`,
 never here.
 
 **Board coverage.** The current image is the one-ring image
-`20f8b265…`. The acceptance phases, `rosc_count.py`, the capture scripts,
-`seed_restart.py` and `entropy_fault.py` ran on it on November 23 and 24
-([record](../../../dbg/BOARD_ACCEPTANCE-2026-11-23.md)), and the entropy
-scripts target it
-([SP 800-90B assessment](../../../doc/sp800-90b-assessment.md)). The
-fallback, four-ring image `ddb168e1…`
+`5737b8e1…`. The acceptance phases, every case of `auth_phase.py`, the
+`getnoise` and restart captures and `entropy_fault.py` ran on it and its
+switch variants on December 22
+([record](../../../dbg/BOARD_ACCEPTANCE-2026-12-22.md)). `rosc_count.py`
+and the captures of the
+[SP 800-90B assessment](../../../doc/sp800-90b-assessment.md) ran on the
+fallback, `20f8b265…`, which has the same entropy block
+([record](../../../dbg/BOARD_ACCEPTANCE-2026-11-23.md)). The older
+four-ring image `ddb168e1…`
 ([record](../../../dbg/BOARD_ACCEPTANCE-2026-11-20.md)), needs the capture
 scripts and fixtures of commit `ace91d5` for its entropy tests.
 
@@ -389,8 +392,8 @@ clocks. The run lengths in the sidecar show it either way.
 
 ## Operational restart data and induced failures
 
-Both need an image with `mentropystat` whose `seed` delivers one lane (image
-`20f8b265…`; `ddb168e1…` delivers four lanes and needs the scripts as they
+Both need an image with `mentropystat` whose `seed` delivers one lane (images
+`5737b8e1…` and `20f8b265…`; `ddb168e1…` delivers four lanes and needs the scripts as they
 are at commit `ace91d5`), lifecycle `OPEN`,
 the entropy source on (SW12 all off), `server.cfg`, and the fixtures of
 `make dbg-board-fixture dbg-seedcap-fixture`. Both reset the SoC, so read
@@ -769,13 +772,9 @@ can compute it. These cases show that the mechanism works; they say nothing
 about keeping an attacker out, and an image with this ROM is not protected
 in lifecycle `AUTH`. The production algorithm is decision D3 of the plan.
 
-**On the board** with the current image `20f8b265…`, `locked`,
-`authenticate`, `reboot`, `wrong-response`, `replay`, `expiry` and
-`entropy-off` pass with `0x04`
-([record](../../../dbg/BOARD_ACCEPTANCE-2026-11-23.md)); `open`,
-`fresh-nonce`, `no-hold`, `disabled` and `reboot-locked` last ran
-on the board with a `TEST` ROM
-([record](../../../dbg/BOARD_ACCEPTANCE-2026-11-18.md)). Every case is also
+**On the board** with the current image `5737b8e1…`, all twelve cases pass
+with `0x04`, each setting a strap variant and SW12 all off
+([record](../../../dbg/BOARD_ACCEPTANCE-2026-12-22.md)). Every case is also
 rehearsed on the simulated target with the same ROM source
 (`make dbg-board-auth-rehearsal-test`, and with the `0x04` build and a
 public test key `make dbg-board-auth-sha3-rehearsal-test`).
@@ -860,9 +859,9 @@ covered there, and shown only on the board:
 
 - the BSCAN transport and `auth-server.cfg` on the board (the file is only
   parsed, with a dummy adapter);
-- the DIP switches and the reset button as the source of the straps (the
-  soft switches have been on no board yet: their wiring is checked on the
-  top's netlist, `make dbg-switch-strap-test`);
+- the DIP switches and the reset button as the source of the straps or the soft switches
+  (their wiring is also checked on the top's netlist, `make
+  dbg-switch-strap-test`);
 - the FPGA build of the ROM: nonce from `seed` and the physical entropy
   source, the 2^30-cycle window and its duration in seconds;
 - `seed` read from Debug Mode in the `open` case;

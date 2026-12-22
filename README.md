@@ -378,12 +378,12 @@ access checks remain active. Opt-in execution-based debug is documented in
 selectable autoexec, address triggers and SBA extend the base DM. The plan
 records the current source-hashed functional gate, six-configuration mapped
 comparison and remaining acceptance gates. The VCU118 debug image, bitstream
-`20f8b265…`, has the full two-trigger debug configuration with Zkr,
+`5737b8e1…`, has the full two-trigger debug configuration with Zkr,
 authentication, the 2 MiB boot ROM and software reboot, and meets routed
-timing at 75 MHz. Its [board acceptance](dbg/BOARD_ACCEPTANCE-2026-11-23.md)
-on 2026-11-23 and 24 passes run control, FP/vector state, triggers,
+timing at 75 MHz. Its [board acceptance](dbg/BOARD_ACCEPTANCE-2026-12-22.md)
+on 2026-12-22 passes run control, FP/vector state, triggers,
 SBA/coherence, GDB, a ten-minute soak, post-detach Linux/KVM acceptance
-and the authentication cases that were run; OpenOCD's software address
+and all twelve authentication cases; OpenOCD's software address
 translation fails with known walker results, and the OpenOCD and
 boot/detach findings are documented in
 [the campaign record](dbg/BOARD_ACCEPTANCE.md). See also

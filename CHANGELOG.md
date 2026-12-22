@@ -6,11 +6,28 @@ yet; unreleased changes appear first, followed by merged checkpoints.
 
 ## [Unreleased]
 
-### Built — VCU118 image `5737b8e1…` (2026-12-21) and its five switch variants, for a board test
+### Tested — VCU118 image `5737b8e1…` accepted on the board (2026-12-22), with documented exceptions
+
+- Every stage of the test plan, A to G, on the image and its five switch
+  variants, unattended and with SW12 all off. All twelve authentication
+  cases pass with algorithm `0x04`, the first with this key; Linux boots
+  with the entropy source off; every `mentropystat` reading is `0x1` with
+  0 failures. Record: `dbg/BOARD_ACCEPTANCE-2026-12-22.md`.
+- The two known exceptions: translation with pristine OpenOCD, and the
+  OpenSSL matrix's 600 s limit, completed afterwards (92 pairs, none
+  missing or bad).
+- The first strap variants on a board: each gave the setting it is named
+  for.
+- `5737b8e1…` is the current image and `20f8b265…` the fallback. The
+  meter and the SP 800-90B captures were not repeated; the assessment
+  remains that of `20f8b265…`.
+
+
+### Built — VCU118 image `5737b8e1…` (2026-12-21) and its five switch variants
 
 - A `make` build from start to end of `a2ee98a` with a clean tree, and the
-  key of `50955c3b…` (fingerprint `13fb308a540f01b5`). **Not yet tested on
-  the board.** The first image with soft switches: `KARU_STRAP … sw=0000`
+  key of `50955c3b…` (fingerprint `13fb308a540f01b5`). On the board on
+  2026-12-22 (entry above). The first image with soft switches: `KARU_STRAP … sw=0000`
   after `opt_design` and after routing, so Vivado kept the four cells. The
   island has its model, as before (no `KARU_ASIC`).
 - Timing met: setup +0.059 ns, hold +0.010 ns, pulse width +0.005 ns; all
@@ -22,8 +39,7 @@ yet; unreleased changes appear first, followed by merged checkpoints.
   `0001` and `1011` from the routed design in 28 minutes. Each variant
   differs from a bitstream written from the checkpoint only in its one to
   three soft-switch tables, their frames' check bits and one CRC word, and
-  has its own authentication record and bundle. None has been programmed
-  into a board.
+  has its own authentication record and bundle.
 - Bundle `4a5f9ad1…`; the variants' hashes in the
   [board test plan](dbg/BOARD_TEST_PLAN.md). Details in
   [measurements](dbg/MEASUREMENTS.md#fpga-image--2026-12-21).
@@ -126,7 +142,7 @@ yet; unreleased changes appear first, followed by merged checkpoints.
 - **Tests.** `make dbg-switch-strap-test` (new, in the gate): on the
   parsed netlist of the top, each strap is its switch, through two
   registers, ORed with its soft switch, for all 256 values; ten mutants
-  fail it. `make strap-flow-test`: 98 checks (was 70), now with
+  fail it. `make strap-flow-test`: 106 checks (was 70), now with
   `flow/fpga/strap_variant.tcl` run in `tclsh` against a model of
   Vivado's commands (`test/test_strap_variant.tcl`, 18 checks) and its
   logs read by `flow/strap_diff.py`. The top parses with Yosys in six
@@ -143,9 +159,9 @@ yet; unreleased changes appear first, followed by merged checkpoints.
   lines, new, from the cells' `LOC` and `BEL`; a tool that gives no such
   property gives no line). Two half tables of different sites side by
   side, turned the same way, are still refused.
-- **Not done.** The gate (`make dbg-test`) has not run with these
-  sources, and no variant has been programmed into a board. The image
-  `5737b8e1…` (above) is built from them: Vivado kept the four cells and
+- **Not done.** The gate (`make dbg-test`) has not completed on these
+  sources; the targets that the change affects were run on their own. The
+  image `5737b8e1…` (above) is built from them: Vivado kept the four cells and
   the image build found them, and the five variants were made from it.
 - **Docs.** [FPGA guide](doc/fpga.md), [board test plan](dbg/BOARD_TEST_PLAN.md)
   (section 3: the variant for each setting), the

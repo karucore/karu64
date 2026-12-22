@@ -639,12 +639,10 @@ checks for its invariants.
 
   *Status: the simulation ROM and the FPGA ROM are done, and the FPGA ROM
   is board-tested; the production verifier awaits D3.* On the board, the
-  VCU118 image `20f8b265…` passed `locked`, `authenticate` (unlock 0.19 s
-  after the REQUEST), `reboot`, `wrong-response`, `replay`, `expiry`
-  (closed between 14.27 and 14.32 s, by the ROM's deadline) and
-  `entropy-off`, with algorithm `0x04` and the nonce from the one-ring
-  `seed`, each after a JTAG reconfiguration as its power-on
-  ([record](../dbg/BOARD_ACCEPTANCE-2026-11-23.md)).
+  VCU118 image `5737b8e1…` passes all twelve cases with algorithm `0x04`
+  and the nonce from the one-ring `seed`: the unlock comes 0.19 s after
+  the REQUEST, and the window closes between 14.30 and 14.35 s, by the
+  ROM's deadline ([record](../dbg/BOARD_ACCEPTANCE-2026-12-22.md)).
 
   **Interim D3 decision for the FPGA image.** The FPGA ROM verifies
   algorithm `0x04`, a SHA3-256 shared-secret MAC over the challenge and the
@@ -1157,17 +1155,14 @@ checks for its invariants.
     `KARU_DBG_AUTH`.
   - This is functional validation only (§1.1).
 
-  *Status: done.* The VCU118 debug image, bitstream `20f8b265…`, contains
+  *Status: done.* The VCU118 debug image, bitstream `5737b8e1…`, contains
   it and meets timing at 75 MHz
-  ([measurements](../dbg/MEASUREMENTS.md#fpga-image--2026-11-21)). On the
-  board, `locked`, `authenticate`, `reboot` (a reboot keeps the grant),
-  `wrong-response`, `replay`, `expiry` and `entropy-off` pass with this
-  image ([record](../dbg/BOARD_ACCEPTANCE-2026-11-23.md)); `open`,
-  `fresh-nonce`, `no-hold`, `disabled` and `reboot-locked` (a reboot
-  keeps a locked boot locked) last ran with the `TEST` ROM of image
-  `d7ff00dc…`
-  ([record](../dbg/BOARD_ACCEPTANCE-2026-11-18.md)). The switches read back
-  as set, and the CPU reset button is the straps' power-on reset. This is
+  ([measurements](../dbg/MEASUREMENTS.md#fpga-image--2026-12-21)). On the
+  board all twelve authentication cases pass with this image; a reboot
+  keeps the grant, and it keeps a locked boot locked
+  ([record](../dbg/BOARD_ACCEPTANCE-2026-12-22.md)). The settings came from
+  the image's switch variants and read back as set; programming, or the
+  CPU reset button, is the straps' power-on reset. This is
   functional validation only (§1.1): the key is in the bitstream.
 
   `KARU_DBG_AUTH` is part of the default debug image

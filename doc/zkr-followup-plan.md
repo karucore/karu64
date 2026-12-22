@@ -408,7 +408,7 @@ components (`flow/fpga/karu_entropy_src.v`).
      refused and a mask without lane 0 refused before anything was
      written. The checks on generated files, with dry runs of all six image
      targets, full and synthesis-only, and stand-ins for the boot files
-     from beside the repository, are `make strap-flow-test` (98 checks).
+     from beside the repository, are `make strap-flow-test` (106 checks).
      *Done on a small design; not yet on a full image.*
 3. **Reference rings.** Two more 3-stage rings, built like lane 0 and
    placed away from it, off outside test mode by default. With lanes 1 to

@@ -41,34 +41,27 @@ It has:
   lab's boot command;
 - the software reboot.
 
-The current debug image is `20f8b265…630a`. It meets 75 MHz (setup
-+0.026 ns, hold +0.010 ns, pulse width +0.005 ns; no DRC errors) and uses
-377,391 LUTs (31.9%), 92,325 registers, 451.5 block-RAM tiles and 29 DSPs
-([measurements](../dbg/MEASUREMENTS.md#fpga-image--2026-11-21)). It is
+The current debug image is `5737b8e1…a5d7` (2026-12-21, a `make` build of
+`a2ee98a`), the first with soft switches. It meets 75 MHz (setup
++0.059 ns, hold +0.010 ns, pulse width +0.005 ns; no DRC errors) and uses
+377,672 LUTs (31.9%), 92,244 registers, 451.5 block-RAM tiles and 29 DSPs
+([measurements](../dbg/MEASUREMENTS.md#fpga-image--2026-12-21)). It is
 **board-tested** and accepted with documented exceptions
-([record](../dbg/BOARD_ACCEPTANCE-2026-11-23.md)): OpenOCD's software
-address translation fails with known walker results, the OpenSSL matrix
-needs its completion phase, and five authentication cases were not run.
-The image `50955c3b…` (2026-12-20, a `make` build of `fd80eb2` and the
-AES key-expansion edit committed after it, with a new authentication key)
-passed stages B, C, D, G and F on the board on 2026-12-21
-([record](../dbg/BOARD_ACCEPTANCE-2026-12-21.md)); authentication (stage
-E) and the boot with the entropy source off (stage A) were not run on it.
-The flow routed its rings and latch outputs first
-([measurements](../dbg/MEASUREMENTS.md#fpga-image--2026-12-20)). It
-replaces `fbd836fa…` (2026-12-18), which was completed by hand. The image
-`5737b8e1…` (2026-12-21, a `make` build of `a2ee98a`, the same key) is the
-first with soft switches; it and its five switch variants are built for a
-board test and not yet tested on the board
-([measurements](../dbg/MEASUREMENTS.md#fpga-image--2026-12-21)).
+([record](../dbg/BOARD_ACCEPTANCE-2026-12-22.md)): OpenOCD's software
+address translation fails with known walker results, and the OpenSSL matrix
+needs its completion phase. All twelve authentication cases and the boot
+with the entropy source off pass, each on a switch variant of the image.
+The fallback is `20f8b265…`, accepted before it
+([record](../dbg/BOARD_ACCEPTANCE-2026-11-23.md)).
 The OpenOCD and boot/detach findings are in
 [the campaign record](../dbg/BOARD_ACCEPTANCE.md).
 [The board test plan](../dbg/BOARD_TEST_PLAN.md) has the procedure. The
-[SP 800-90B assessment](sp800-90b-assessment.md) covers its entropy
-source: NIST's non-IID estimate is 0.810451 bits per sampled bit at the
+[SP 800-90B assessment](sp800-90b-assessment.md) covers the
+entropy source as measured on `20f8b265…`: NIST's
+non-IID estimate is 0.810451 bits per sampled bit at the
 shipped spacing, against the 0.75 that the Zkr text requires.
 
-The preceding accepted image, `ddb168e1…096aad`
+An older accepted image, `ddb168e1…096aad`
 ([record](../dbg/BOARD_ACCEPTANCE-2026-11-20.md)), is kept with its bundle
 in `_build/fpga_archive/2026-11-20-ddb168e1/` on the build host. **It has
 the four-lane entropy source it was built with, not the one described in
@@ -92,8 +85,8 @@ at most 200,000 times per word
   wrote one ([below](#optional-karudbg-integration)).
 
 The key makes the bundle secret: whoever has it, or the bitstream, can
-unlock the board's debugger. The bundle of `20f8b265…` has SHA-256
-`131acaeb…6ceb`. Extract it from the repository root on the programming
+unlock the board's debugger. The bundle of `5737b8e1…` has SHA-256
+`4a5f9ad1…7d07`. Extract it from the repository root on the programming
 host so the `_build/...` paths remain intact. The ROM manifest is read back
 from the packed image, and its OpenSBI, U-Boot, device tree and boot
 command are compared byte for byte with the build inputs. The lab settings
@@ -320,7 +313,7 @@ instruction-memory latency.
   ROM would be 512 of the device's 2,160 block RAMs; the ROM takes 384,
   which is what remains when the two 256 KiB stretches of the layout that
   hold nothing (ROM offsets `0x80000..0xFFFFF`, the unused upper part of
-  the OpenSBI region) are left out. The debug image `20f8b265…` uses
+  the OpenSBI region) are left out. The debug image `5737b8e1…` uses
   451.5 block-RAM tiles in all.
 
   Build the companion firmware with `make -C ../karudeb karu-opensbi` when
@@ -425,8 +418,9 @@ instruction-memory latency.
   image. `make dbg-switch-strap-test` checks the wiring on the parsed
   netlist of the top, for all 256 values of the eight bits, with ten
   mutants. The first image with soft switches is `5737b8e1…`
-  (2026-12-21), with its five switch variants; no strap variant has been
-  programmed into a board yet.
+  (2026-12-21), with its five switch variants; each gave its setting on the
+  board with SW12 all off
+  ([record](../dbg/BOARD_ACCEPTANCE-2026-12-22.md)).
 - **Entropy source and Zkr (`KARU_ZKR`).** The core gains the `seed` CSR,
   `mseccfg` with `SSEED` and `USEED`, and three custom M-mode CSRs. Behind them:
   - `flow/fpga/karu_rosc_rng.v`: six free-running inverter rings, each
@@ -694,7 +688,7 @@ instruction-memory latency.
     switch variants of `5737b8e1…` (2026-12-21), each differing from the
     checkpoint's own bitstream in one to three whole tables; it has not yet
     changed a strap of the entropy source on a full image.
-    `make strap-flow-test` (98 checks) runs the checks of `strap_diff.py`
+    `make strap-flow-test` (106 checks) runs the checks of `strap_diff.py`
     and `rom_record.py` on generated files, runs `strap_variant.tcl` in
     `tclsh` against a model of Vivado's commands
     (`test/test_strap_variant.tcl`, 18 checks: the report, conversions
@@ -792,10 +786,10 @@ instruction-memory latency.
   property that U-Boot adds to the device tree, which Linux does not count
   as entropy; `rng-seed` is not passed. With the source off U-Boot prints
   "No RNG device" and boots on. `make uboot-boot-test` shows both in
-  simulation. On the board, with image `20f8b265…` and the source on,
+  simulation. On the board, with image `5737b8e1…` and the source on,
   `rng 0 10` prints 16 bytes and `/chosen` holds a `kaslr-seed`; with it
   off U-Boot prints "No RNG device" and the boot goes on
-  ([record](../dbg/BOARD_ACCEPTANCE-2026-11-23.md)). With a spacing floor
+  ([record](../dbg/BOARD_ACCEPTANCE-2026-12-22.md)). With a spacing floor
   of k = 64 the first word comes about 238 ms after a reset, later than
   one 100 ms wait; a probe before it would fall back without a message
   that stops the boot, so whether U-Boot has its device and passes a
@@ -1238,10 +1232,10 @@ An address-space limit is not a resident-memory limit.
 
 ## Hardware status and repeat-build checks
 
-The debug image `20f8b265…` passes Linux/NFS-root boot, `board_accept.sh`
+The debug image `5737b8e1…` passes Linux/NFS-root boot, `board_accept.sh`
 (memory, cache, crypto, KVM API and profile checks), both KVM guests, the vector
 selftests, riscv-pqc `xtest` and the Zvknhk OpenSSL pairs
-([record](../dbg/BOARD_ACCEPTANCE-2026-11-23.md)). On-board TestFloat-3e
+([record](../dbg/BOARD_ACCEPTANCE-2026-12-22.md)). On-board TestFloat-3e
 last ran with profile image `b11d5efb…` (36 functions, 0 errors); the
 [release diagnostics](release-diagnostics-2026-09-14.md) record each
 profile image's results by its hash.
