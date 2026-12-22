@@ -6,6 +6,28 @@ yet; unreleased changes appear first, followed by merged checkpoints.
 
 ## [Unreleased]
 
+### Built — VCU118 image `5737b8e1…` (2026-12-21) and its five switch variants, for a board test
+
+- A `make` build from start to end of `a2ee98a` with a clean tree, and the
+  key of `50955c3b…` (fingerprint `13fb308a540f01b5`). **Not yet tested on
+  the board.** The first image with soft switches: `KARU_STRAP … sw=0000`
+  after `opt_design` and after routing, so Vivado kept the four cells. The
+  island has its model, as before (no `KARU_ASIC`).
+- Timing met: setup +0.059 ns, hold +0.010 ns, pulse width +0.005 ns; all
+  22 bus-skew constraints met; no DRC errors. The rings and latch outputs
+  were routed first and were unchanged at the end; all six
+  `KARU_ROSC_COUNT` checks `ok`, the dividers at 68 % of their limit or
+  less.
+- `make vcu118-switch-variants` made the settings `1010`, `1000`, `1100`,
+  `0001` and `1011` from the routed design in 28 minutes. Each variant
+  differs from a bitstream written from the checkpoint only in its one to
+  three soft-switch tables, their frames' check bits and one CRC word, and
+  has its own authentication record and bundle. None has been programmed
+  into a board.
+- Bundle `4a5f9ad1…`; the variants' hashes in the
+  [board test plan](dbg/BOARD_TEST_PLAN.md). Details in
+  [measurements](dbg/MEASUREMENTS.md#fpga-image--2026-12-21).
+
 ### Tested — VCU118 image `50955c3b…` on the board (2026-12-21): stages B, C, D, G and F
 
 - With SW12 all off, unattended: Linux with `seed` and three software
@@ -121,11 +143,10 @@ yet; unreleased changes appear first, followed by merged checkpoints.
   lines, new, from the cells' `LOC` and `BEL`; a tool that gives no such
   property gives no line). Two half tables of different sites side by
   side, turned the same way, are still refused.
-- **Not done.** No image has been built from these sources, Vivado has
-  not read them, and the gate (`make dbg-test`) has not run with them.
-  The command model does not show that Vivado keeps and finds the four
-  cells; the image build checks that. The variant flow has run on a small
-  real design only, and no variant has been programmed into a board.
+- **Not done.** The gate (`make dbg-test`) has not run with these
+  sources, and no variant has been programmed into a board. The image
+  `5737b8e1…` (above) is built from them: Vivado kept the four cells and
+  the image build found them, and the five variants were made from it.
 - **Docs.** [FPGA guide](doc/fpga.md), [board test plan](dbg/BOARD_TEST_PLAN.md)
   (section 3: the variant for each setting), the
   [harness README](test/dbg/board/README.md) (the cases' variants).
@@ -135,7 +156,8 @@ yet; unreleased changes appear first, followed by merged checkpoints.
 - A `make` build from start to end of `fd80eb2` with the two edits below
   (the AES key expansion's round number, a comment in the island), with
   the key of `fbd836fa…` (fingerprint `13fb308a540f01b5`). On the board on
-  2026-12-21 (entry above). It replaces `fbd836fa…`.
+  2026-12-21 (entry above). It replaces `fbd836fa…`; `5737b8e1…` (above)
+  replaces it, and its bundle is archived on the build host.
 - The first build with `karu_route_rosc`: the 42 ring and latch nets were
   routed first and were unchanged at the end; lane 0's divider is at 68 %,
   like the reference rings.

@@ -209,6 +209,101 @@ likely explanation, not a proven one, and this mapped full-debug netlist
 fails 200 MHz by 1.08 ns as it stands. The 200 MHz ASIC goal remains open,
 as before.
 
+## FPGA image — 2026-12-21
+
+Bitstream `5737b8e19e7c869b276501c2f4f9d0d4c109aedb1604890a4865d3359ec4a5d7`,
+for a board test, with five switch variants. **Not yet tested on the
+board.** It replaces `50955c3b…` ([2026-12-20](#fpga-image--2026-12-20)),
+and it is the first image with soft switches.
+
+- **Build.** `make vcu118-ddr-sgmii-rom-rva23s64-dbg VIVADO_THREADS=8`,
+  with the U-Boot v2026.10 clone of 2026-12-18 (`5508406582f6`), from
+  karu64 `a2ee98a` with a clean tree and karudeb `658e907` (as for
+  `50955c3b…`). 2026-12-21 10:45 to 12:33 UTC, on a 28-CPU host
+  (synthesis 23, `opt_design` 6, placement 37, routing 25 minutes,
+  bitstream 2). The key file of 2026-12-18 was used again. No tracked file
+  changed during the build.
+- **Soft switches.** `KARU_STRAP lane=0 kshift=0 (k at least 16)
+  rings=0x0f sw=0000` after `opt_design` and again after routing: Vivado
+  kept the four cells, and the image reads SW12 alone. Without
+  `KARU_ASIC` the island has its model, as before.
+- **The rings' routes.** `KARU_ROSC_ROUTED 42` before `route_design`;
+  `KARU_ROSC_ROUTES 42`, all unchanged, after it and the post-route
+  `phys_opt_design`. The six `KARU_ROSC_PLACED` lines are those of
+  2026-11-21.
+- **Final timing:** setup WNS +0.059 ns, TNS 0, over 279,363 endpoints;
+  hold WHS +0.010 ns; pulse width +0.005 ns. The post-route
+  `phys_opt_design` found nothing to improve. All 22 bus-skew constraints
+  met; the closest, from lane 0's Johnson counter to its samplers, with
+  0.098 ns of slack against a requirement of 0.442 ns.
+- DRC: 0 errors at `write_bitstream`. Routing: no unrouted or partly
+  routed net, no node overlap. `KARU_LOOP_CHECK`,
+  `KARU_ROSC_CONSTRAINTS rings=6`, and `KARU_PRIVATE` for the checkpoints
+  and the bitstream.
+- **The routed check of the counters** (all six `KARU_ROSC_COUNT` lines
+  end in `ok`; the columns as on 2026-11-21):
+
+  | Ring | Period, slow / fast | Divider, worst | Mixed (diagnostic) | Counter clock | Pulse-width slack | Johnson slack | Spread, coarse late |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | lane 0 (3 stages) | 0.830 / 0.376 ns | 68 % | 127 % | 0.752 / 0.361 ns (1.37, 1.31) | 0.065 ns | 0.206 ns | 0.11, 0.54 |
+  | lane 1 (5) | 1.076 / 0.506 ns | 53 % | 88 % | 1.012 / 0.486 ns (1.84, 1.77) | 0.185 ns | 0.379 ns | 0.10, 0.27 |
+  | lane 2 (7) | 1.572 / 0.736 ns | 49 % | 173 % | 1.472 / 0.707 ns (2.68, 2.57) | 0.405 ns | 0.789 ns | 0.06, 0.21 |
+  | lane 3 (9) | 2.132 / 1.002 ns | 26 % | 134 % | 2.004 / 0.962 ns (3.64, 3.50) | 0.585 ns | 0.618 ns | 0.05, 0.14 |
+  | reference 0 | 0.830 / 0.376 ns | 68 % | 129 % | 0.752 / 0.361 ns (1.37, 1.31) | 0.065 ns | 0.206 ns | 0.11, 0.34 |
+  | reference 1 | 0.830 / 0.376 ns | 68 % | 129 % | 0.752 / 0.361 ns (1.37, 1.31) | 0.065 ns | 0.159 ns | 0.11, 0.52 |
+
+  No coarse counter arrives early. The 3-stage rings make 16.1 to 35.5
+  periods per 75 MHz clock (limit 56). Against `50955c3b…` the periods and
+  the dividers are the same but for lane 3 (2.132 against 2.124 ns slow,
+  as in `fbd836fa…`); the least Johnson slack is 0.159 ns, against 0.202
+  ns there.
+- Resources: 377,672 LUTs (31.9 %), 92,244 registers, 451.5 block-RAM
+  tiles, 29 DSPs, 1 SYSMONE4; 128 LUTs and 146 registers fewer than
+  `50955c3b…`. The entropy source has 910 LUTs, of which the rings,
+  dividers and counters 199.
+- **Boot ROM.** `_build/vcu118_fuboot.hex` (`e05945b2…`): fu-boot, OpenSBI
+  `cbbbe5ce…` and the device tree `784e2762…`, and U-Boot built
+  2026-12-21 10:46:01 UTC, which it prints. fu-boot and U-Boot were built
+  by `$RISCV/bin/riscv64-unknown-elf-gcc` 16.1.0.
+- **Island ROM.** `_build/vcu118_auth_rom.hex` (`29088972…`), written again
+  at the start of the build with the same contents: the flags of
+  2026-11-21 and the key with fingerprint `13fb308a540f01b5`.
+- **Records.** `_build/vcu118_ddr.rom.json`: bitstream `5737b8e1…`, ROM
+  `e05945b2…`, hashed before the build at 10:46:04 UTC. The authentication
+  record `_build/vcu118_auth_record.json` was written after
+  `rom_record.py fresh` found the bitstream newer than the island ROM's
+  hash and the ROM unchanged, and after the ROM record was verified for the
+  same bitstream.
+- **Bundle.** `_build/vcu118_programming.tgz`, SHA-256
+  `4a5f9ad1c248c1f2714e8ff41c46d310a73779692a8648a01f215aa229457d07`, mode
+  600: the bitstream, the `.ltx`, the ROM record, the ROM manifest, the
+  device tree to serve (`784e2762…`), the authentication record and the
+  key. The bundle rule verified the ROM record and the authentication
+  record before it packed them.
+- **The switch variants.** `make vcu118-switch-variants`, 12:33 to 13:01
+  UTC, about 5.5 minutes each. For each setting `strap_variant.tcl`
+  opened the routed checkpoint, set the soft switches of the setting
+  (`KARU_STRAP_CELL` lines: `sw[0]` at `SLICE_X121Y590` B6LUT, `sw[1]` at
+  `SLICE_X118Y592` G6LUT, `sw[2]` at `SLICE_X118Y560` E6LUT, `sw[3]` at
+  `SLICE_X127Y550` E6LUT) and wrote the checkpoint's own bitstream and the
+  variant. `strap_diff.py` found the first to have the image's payload of
+  80,159,108 bytes byte for byte, and the variant to differ from it only in
+  the changed look-up tables (whole tables, every bit turned to one), those
+  frames' check bits, right in both files, and one CRC word. Each variant
+  has its record (`_build/vcu118_ddr-sw<setting>.strap.json`), its own
+  authentication record (the same key fingerprint) and its bundle, which
+  the bundle rule packed after checking both records:
+
+  | Setting | Bitstream | Bundle | Tables changed |
+  | --- | --- | --- | --- |
+  | `1010` | `590bb7d8…` | `b90b9f3f…` | 2 |
+  | `1000` | `29552f36…` | `454a77f4…` | 1 |
+  | `1100` | `2562dfca…` | `641c38b2…` | 2 |
+  | `0001` | `d59e7924…` | `f6569f14…` | 1 |
+  | `1011` | `90ebb211…` | `28771ddb…` | 3 |
+
+  The full hashes are in the [board test plan](BOARD_TEST_PLAN.md).
+
 ## FPGA image — 2026-12-20
 
 Bitstream `50955c3ba7bf3706410c202d06983b34bdf2e2097d6230e2eec06791fd33d5e1`,
@@ -216,7 +311,9 @@ for a board test. On the board on 2026-12-21: stages B, C, D, G and F
 pass, A and E not run ([record](BOARD_ACCEPTANCE-2026-12-21.md)). It replaces `fbd836fa…`
 ([2026-12-18](#fpga-image--2026-12-18)), and it is the first `make` build
 that routes the rings and their dividers' latch outputs first
-(`karu_route_rosc`).
+(`karu_route_rosc`). Superseded by the
+[image of 2026-12-21](#fpga-image--2026-12-21); its bundle is archived on
+the build host in `_build/fpga_archive/2026-12-20-50955c3b/`.
 
 - **Build.** `make vcu118-ddr-sgmii-rom-rva23s64-dbg VIVADO_THREADS=8`,
   with the U-Boot v2026.10 clone of 2026-12-18 (`5508406582f6`), from

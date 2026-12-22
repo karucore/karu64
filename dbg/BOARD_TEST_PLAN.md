@@ -4,12 +4,15 @@ For the VCU118 debug image ([FPGA guide](../doc/fpga.md#debug-image)): the
 2 MiB boot ROM, the Zkr entropy source (one ring for `seed`) with its
 health tests, the burst capture, the meter and the temperature readout,
 debug authentication with SHA3-256 (algorithm `0x04`) and the SW12
-straps, and U-Boot v2026.10. **The current image is `50955c3b…`**
-(2026-12-20, a `make` build of `fd80eb2` and the AES key-expansion edit
-committed after it). It passed stages B, C, D, G and F on 2026-12-21 with
-SW12 all off ([record](BOARD_ACCEPTANCE-2026-12-21.md)); stages A and E
-were not run, so no session has authenticated with its new key. What that
-means and what is left to test follows the table below. The last accepted image is `20f8b265…`, the
+straps, and U-Boot v2026.10. **The image for the next session is
+`5737b8e1…`** (2026-12-21, a `make` build of `a2ee98a`), the first with
+soft switches: its five switch variants (section 3) stand for the
+settings of the test, so SW12 stays all off. It is not yet tested on the
+board. The image before it, `50955c3b…`, passed stages B, C, D, G and F
+on 2026-12-21 with SW12 all off ([record](BOARD_ACCEPTANCE-2026-12-21.md));
+stages A and E were not run, so no session has authenticated with the key
+that both images have. What is new and what to test first follows the
+table below. The last accepted image is `20f8b265…`, the
 fallback. Its latest run is the [2026-11-23 record](BOARD_ACCEPTANCE-2026-11-23.md):
 accepted with documented exceptions (translation fails with the known
 pristine-OpenOCD walker results). Ask for the CPU reset button by its label
@@ -27,8 +30,8 @@ stages D and G need the scripts and fixtures of commit `ace91d5`.
 
 **The SW12 switches are hard to reach.** An image with soft switches
 needs no switch change: each setting is a strap variant of the image, and
-the test programs the variant (section 3). `50955c3b…` has no soft
-switches. On it, and on any image without them, change SW12 as rarely as
+the test programs the variant (section 3). `50955c3b…` and the images
+before it have no soft switches. On them, change SW12 as rarely as
 possible: group the cases by switch setting, change one switch per step,
 and use JTAG reconfiguration (a full power-on, straps sampled again) or
 the software reset (hart, peripherals and entropy source; not the
@@ -54,50 +57,66 @@ build directory was cleaned on 2026-12-18. Use the lab host's copy from the
 
 | | |
 |---|---|
-| Bitstream `_build/vcu118_ddr.bit` | SHA-256 `50955c3ba7bf3706410c202d06983b34bdf2e2097d6230e2eec06791fd33d5e1`, 80,159,322 bytes |
-| Bundle `_build/vcu118_programming.tgz` | SHA-256 `fce3f1db26a63d6e8cbb029e9a2fab67081a99b1ac4451e80999b61d7fead152`, mode 600: it holds the authentication key. It also has the boot-ROM record `vcu118_ddr.rom.json` |
+| Bitstream `_build/vcu118_ddr.bit` | SHA-256 `5737b8e19e7c869b276501c2f4f9d0d4c109aedb1604890a4865d3359ec4a5d7`, 80,159,322 bytes |
+| Bundle `_build/vcu118_programming.tgz` | SHA-256 `4a5f9ad1c248c1f2714e8ff41c46d310a73779692a8648a01f215aa229457d07`, mode 600: it holds the authentication key. It also has the boot-ROM record `vcu118_ddr.rom.json` |
 | Configuration | `KARU_RVA23S64`, `KARU_DBG`, `KARU_DBG_FULL`, `KARU_DBG_AUTH`, `KARU_ZKR`; 75 MHz |
-| Timing | meets 75 MHz: setup +0.038 ns, hold +0.010 ns, pulse width +0.005 ns; no DRC errors; every routed check of the six counters `ok` (the dividers at 68 % of their limit or less) |
-| Straps | `lane=0 kshift=0 (k at least 16) rings=0x0f` |
-| Boot ROM | `492bb40c…`: OpenSBI v1.9 `cbbbe5ce…`, U-Boot 2026.10 with the Zkr time-out patch (built 2026-12-20), device tree `784e2762…` (`rva23s64-zkr-ddr`); fu-boot and U-Boot built by `$RISCV/bin/riscv64-unknown-elf-gcc` 16.1.0 (recorded in the ROM manifest of the bundle) |
-| Island ROM | `29088972…`: algorithm `0x04`, SHA3-256 with a shared secret, **a new key**, fingerprint `13fb308a540f01b5` (also the key of `fbd836fa…`; no board session has authenticated with it yet); nonce from `seed`, at most 2,000,000 polls per word; window of 2^30 cycles (14.3 s), and a hardware limit of 2³¹ clocks (28.6 s) behind it |
+| Timing | meets 75 MHz: setup +0.059 ns, hold +0.010 ns, pulse width +0.005 ns; no DRC errors; every routed check of the six counters `ok` (the dividers at 68 % of their limit or less) |
+| Straps | `lane=0 kshift=0 (k at least 16) rings=0x0f sw=0000`: the soft switches all 0, so SW12 alone sets the switch straps; the variants below differ only in `sw` |
+| Boot ROM | `e05945b2…`: OpenSBI v1.9 `cbbbe5ce…`, U-Boot 2026.10 with the Zkr time-out patch (built 2026-12-21), device tree `784e2762…` (`rva23s64-zkr-ddr`); fu-boot and U-Boot built by `$RISCV/bin/riscv64-unknown-elf-gcc` 16.1.0 (recorded in the ROM manifest of the bundle) |
+| Island ROM | `29088972…`: algorithm `0x04`, SHA3-256 with a shared secret, **a new key**, fingerprint `13fb308a540f01b5` (also the key of `50955c3b…` and `fbd836fa…`; no board session has authenticated with it yet); nonce from `seed`, at most 2,000,000 polls per word; window of 2^30 cycles (14.3 s), and a hardware limit of 2³¹ clocks (28.6 s) behind it |
 | Entropy block | one lane, lane 0; the binary health tests; `mentropycfg` (`0x7C9`) reset value `0x30c0000b3c37000f`; `mentropystat` (`0x7CA`) shows the lane and the spacing floor; the meter at `0x1000_0868` |
-| Sources | karu64 `fd80eb2` and the two edits committed after it, which the ROM manifest lists as uncommitted: the AES key expansion's round number (`rtl/zvk/aes_key_expansion.v`) and a comment in `dbg/karudbg_island.v` ([build record](MEASUREMENTS.md#fpga-image--2026-12-20)); karudeb `658e907`, whose changes after `0a93ccc` are the Linux build scripts and the README (the device tree and OpenSBI are the same files) |
+| Sources | karu64 `a2ee98a`, with a clean tree ([build record](MEASUREMENTS.md#fpga-image--2026-12-21)); karudeb `658e907`, whose changes after `0a93ccc` are the Linux build scripts and the README (the device tree and OpenSBI are the same files) |
 
-**What is new in this image**, against `20f8b265…`:
+**The switch variants** of this image (section 3), made by `make
+vcu118-switch-variants` from its routed design. Each is 80,159,322 bytes,
+and each bundle (mode 600) holds the variant, its strap record, its own
+authentication record and ROM manifest, and the image's key:
 
-- **The sources.** Those of `a8fad76`: the conventional debug top
-  `karudbg_top` takes its TCK reset from `trst_n` alone. The board does not
-  use that top: its wrapper `karudbg_bscan` keeps its reset conditioner and
-  behaves as before. Unused signals are removed (`13d1ce7`). After
-  `fd80eb2`, the AES key expansion assigns its round number in one
-  statement, proven equivalent to the old code for every input. The
-  entropy source, the boot sources and the island ROM's sources are
-  unchanged.
-- **A new authentication key.** Use the key file from this bundle. The
-  bundle's `vcu118_auth_record.json` must give the fingerprint
-  `13fb308a540f01b5`; a response made with the key of `20f8b265…` fails.
-- **How it was built.** A `make` build from start to end. The flow now
-  routes the six rings' nets and the dividers' latch outputs first and
-  fixes them (`karu_route_rosc`): in the build of 2026-12-18 the router
-  took a detour on lane 0's latch outputs, and that divider reached 99 % of
-  a limit of 80 %. In this build every check of the counters is `ok`, and
-  lane 0's divider is at 68 %, like the reference rings. The entropy
-  source's placement, constraints and straps are those of `20f8b265…`.
-  Lane 0's period in the timing model is 0.830 / 0.376 ns (slow / fast)
-  against 0.910 / 0.404 ns there, so meter counts may differ a little.
-- **`fbd836fa…` is superseded.** That image of 2026-12-18 was completed by
-  hand from its build's placement. It was programmed once, on 2026-12-18,
-  and booted Linux (`linux_zkr.py` 3 of 3); nothing else was run on it. It
-  has the same key. Its bundle `b175c9f7…` is archived on the build host
-  (`_build/fpga_archive/2026-12-18-fbd836fa/`); do not use it.
-- **What is left to test:** stage E (authentication with the new key)
-  and stage A (boot to the karudeb login with the entropy source off).
-  Both need switch settings; on this image that means SW12 changes, on an
-  image with soft switches the strap variants of section 3.
+| Setting | Bitstream, SHA-256 | Bundle, SHA-256 |
+|---|---|---|
+| `1010` | `_build/vcu118_ddr-sw1010.bit` `590bb7d811f128185b4b8c874fa522ce9b877694e6b8d33fada30efca6fe66b4` | `_build/vcu118_programming-sw1010.tgz` `b90b9f3f8bfe7ae695a8972d54b43a810c583d96ba1d6133d8aa7fc47a0cdde3` |
+| `1000` | `_build/vcu118_ddr-sw1000.bit` `29552f366d2a3677361006837e16af79b03e20bc77be64e7f2debb5c4d1d94b0` | `_build/vcu118_programming-sw1000.tgz` `454a77f43fd095b39fe5ab98af753d1ca1ae45e613676ce4018f59758ead8021` |
+| `1100` | `_build/vcu118_ddr-sw1100.bit` `2562dfca3cfe3380c65d2fc48caa2a1ec170db262a840f62d6bb06f17251e8d7` | `_build/vcu118_programming-sw1100.tgz` `641c38b2c486dd90a5bef16ec6da49448645654c30271308c99669af93a3c41d` |
+| `0001` | `_build/vcu118_ddr-sw0001.bit` `d59e7924c894e4404e26efd8d78807656c141a2c183bf7b60319b39e9710ad79` | `_build/vcu118_programming-sw0001.tgz` `f6569f14be29e74a038ed305cae1b8b4757b25a504cbaf5350f8aa9ec11ae408` |
+| `1011` | `_build/vcu118_ddr-sw1011.bit` `90ebb211def50923f032931cde6091696f97c75d27505c6295a83e023dc8f5c6` | `_build/vcu118_programming-sw1011.tgz` `28771ddb6da02bc5d393b188f6ac73e1648ab069fdc39bc91a62620117c4231d` |
+
+**What is new in this image**, against `50955c3b…`:
+
+- **Soft switches** (`a2ee98a`). Each SW12 position has a soft switch in
+  the bitstream, ORed with the switch. The image has all four at 0
+  (`KARU_STRAP … sw=0000`) and reads SW12 as before; the variants have the
+  test's settings built in (section 3). No variant has been programmed
+  into a board.
+- **The island's memories** (`a2ee98a`) have a form that an ASIC can
+  build. The FPGA build does not use it: without `KARU_ASIC` the island
+  keeps its model, with the logic it had.
+- **How it was built.** A `make` build of `a2ee98a` with a clean tree, by
+  the flow of `50955c3b…`: the rings and the dividers' latch outputs are
+  routed first, every check of the counters is `ok`, and lane 0's divider
+  is at 68 %, like the reference rings. The netlist is new, so placement
+  and routing differ; the rings' sites are the same, and so are their
+  periods in the timing model but for lane 3's (2.132 against 2.124 ns
+  slow).
+- **The same key** as `50955c3b…`, fingerprint `13fb308a540f01b5`. No
+  board session has authenticated with it yet.
+- **Against `20f8b265…`,** the last accepted image, as for `50955c3b…`:
+  the sources of `a8fad76` (`karudbg_top` takes its TCK reset from
+  `trst_n` alone; the board's wrapper `karudbg_bscan` behaves as before),
+  the AES key expansion's round number assigned in one statement (proven
+  equivalent), a new key, and the rings routed first. Lane 0's period in
+  the timing model is 0.830 / 0.376 ns (slow / fast) against 0.910 /
+  0.404 ns there, so meter counts may differ a little.
+- **Superseded:** `50955c3b…` and `fbd836fa…`. Their bundles are archived
+  on the build host (`_build/fpga_archive/2026-12-20-50955c3b/`,
+  `_build/fpga_archive/2026-12-18-fbd836fa/`). `fbd836fa…` was programmed
+  once, on 2026-12-18, and booted Linux (`linux_zkr.py` 3 of 3).
+- **What to test first:** stage B on the image itself, then stage E and
+  stage A on the variants (the first authentication with this key, and
+  the first variant on a board), then stages C, D, G and F, which passed
+  on `50955c3b…`.
 
 The figures and their evidence are in
-[measurements](MEASUREMENTS.md#fpga-image--2026-12-20). Check the bitstream
+[measurements](MEASUREMENTS.md#fpga-image--2026-12-21). Check the bitstream
 hash after the transfer; `_build/vcu118_rom_manifest.txt` in the bundle
 repeats it, with the boot command that is baked into the ROM. The bundle's
 `vcu118_auth_record.json` ties the key to this bitstream.
@@ -108,12 +127,15 @@ with `umask 077` into a directory of mode 0700, and keep the bitstream
 there:
 
 ```sh
-umask 077; mkdir -m 700 ~/karu-50955c3b && tar -C ~/karu-50955c3b -xzf vcu118_programming.tgz
+umask 077; mkdir -m 700 ~/karu-5737b8e1
+for t in vcu118_programming.tgz vcu118_programming-sw*.tgz; do tar -C ~/karu-5737b8e1 -xzf "$t"; done
 ```
 
 **Which image is on the board.** U-Boot's banner tells the images apart:
-this one prints `U-Boot 2026.10-dirty (Dec 20 2026 - 06:21:19 +0000)`, the
-superseded `fbd836fa…` `(Dec 18 2026 - 07:02:23 +0000)`, the fallback
+this one and its variants print
+`U-Boot 2026.10-dirty (Dec 21 2026 - 10:46:01 +0000)`, `50955c3b…`
+`(Dec 20 2026 - 06:21:19 +0000)`, the superseded `fbd836fa…`
+`(Dec 18 2026 - 07:02:23 +0000)`, the fallback
 `20f8b265…` `(Nov 21 2026 - 16:27:09 +0000)` and the older
 `ddb168e1…` `(Nov 19 2026 - 22:30:01 +0000)`. With debug access,
 `mentropycfg` reads `0x30c0000b3c37000f` after reset in this image and in
@@ -139,7 +161,7 @@ The ROM manifest in the bundle names the device tree to serve:
 
 | Bitstream | Device tree to serve as `board.dtb` | Kernel |
 |---|---|---|
-| this image, the fallback `20f8b265…` and `ddb168e1…` | `784e2762…` (`rva23s64-zkr-ddr`; it is `vcu118_rom_board.dtb` in the bundle) | the accepted `3b45e852…` |
+| this image and its variants, `50955c3b…`, the fallback `20f8b265…` and `ddb168e1…` | `784e2762…` (`rva23s64-zkr-ddr`; it is `vcu118_rom_board.dtb` in the bundle) | the accepted `3b45e852…` |
 | images without the Zkr CSRs (`d5e603cd…`, `0b994847…` and older) | the plain tree (`c477784a…`, or `d617ba56…` for `0b994847…`) | the same |
 
 - **Never serve the `zkr` tree to an image without the Zkr CSRs.** Linux
@@ -217,11 +239,12 @@ stops if that is not what it needs. That shows positions 1 and 2 directly
 and position 3 by the window's state, held or not. Position 4 is not read
 back: the cases that need it see it in what the entropy source does (no
 challenge in `entropy-off`, `seed` staying in `BIST` in `open`). None of
-this tells whether SW12 or the variant made the setting. The flow that
-writes a variant has run on a small real design only (7.6), and no variant
+this tells whether SW12 or the variant made the setting. The flow made
+this image's five variants (2026-12-21, about 5.5 minutes each;
+[build record](MEASUREMENTS.md#fpga-image--2026-12-21)), and no variant
 has been programmed into a board: at the first use, record the logs, and
-if a variant cannot be made or does not behave, the image itself still
-takes its setting from SW12.
+if a variant does not behave, the image itself still takes its setting
+from SW12.
 
 ## 4. Order of work
 
@@ -665,9 +688,10 @@ explained.
 
 If 7.4 passes at 16,384 clocks and not at 4,096 (k = 64), or gives a bound
 only from captures with all six rings (7.9), the image for that bound is a
-strap variant of this one, not a rebuild. The flow has been run from end
-to end on a small real design, not on a full image, and no variant has
-been programmed into a board: record the logs. The file names below are
+strap variant of this one, not a rebuild. On a full image the flow has
+made the five switch variants of this one (section 3), but it has not yet
+changed a strap of the entropy source there, and no variant has been
+programmed into a board: record the logs. The file names below are
 for `STRAP_KSHIFT=2`; with `STRAP_RINGS=0x3f` the tag is `-rings0x3f` in
 place of `-k2`.
 

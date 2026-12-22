@@ -56,7 +56,11 @@ passed stages B, C, D, G and F on the board on 2026-12-21
 E) and the boot with the entropy source off (stage A) were not run on it.
 The flow routed its rings and latch outputs first
 ([measurements](../dbg/MEASUREMENTS.md#fpga-image--2026-12-20)). It
-replaces `fbd836fa…` (2026-12-18), which was completed by hand.
+replaces `fbd836fa…` (2026-12-18), which was completed by hand. The image
+`5737b8e1…` (2026-12-21, a `make` build of `a2ee98a`, the same key) is the
+first with soft switches; it and its five switch variants are built for a
+board test and not yet tested on the board
+([measurements](../dbg/MEASUREMENTS.md#fpga-image--2026-12-21)).
 The OpenOCD and boot/detach findings are in
 [the campaign record](../dbg/BOARD_ACCEPTANCE.md).
 [The board test plan](../dbg/BOARD_TEST_PLAN.md) has the procedure. The
@@ -420,8 +424,9 @@ instruction-memory latency.
   program any other image; the key and the island ROM are those of the
   image. `make dbg-switch-strap-test` checks the wiring on the parsed
   netlist of the top, for all 256 values of the eight bits, with ten
-  mutants. No strap variant has been programmed into a board yet, and no
-  image with soft switches has been built.
+  mutants. The first image with soft switches is `5737b8e1…`
+  (2026-12-21), with its five switch variants; no strap variant has been
+  programmed into a board yet.
 - **Entropy source and Zkr (`KARU_ZKR`).** The core gains the `seed` CSR,
   `mseccfg` with `SSEED` and `USEED`, and three custom M-mode CSRs. Behind them:
   - `flow/fpga/karu_rosc_rng.v`: six free-running inverter rings, each
@@ -679,13 +684,16 @@ instruction-memory latency.
     record present before it looks at the boot ROM's size, so a missing or
     cut ROM cannot make a bundle without manifest and device tree.
     The flow has been run from end to end, with the present tools and
-    constraints, on a small real design of the entropy source, not on a
-    full image: the image, the same payload written from the checkpoint in
+    constraints, on a small real design of the entropy source: the
+    image, the same payload written from the checkpoint in
     a later session, two variants with their records (one that changes one
     strap, which the tool had put in half a look-up table, the check bits
     of its four frames recomputed and right; and one that changes three,
     each a whole table), a wrong variant refused, and a mask without lane 0
-    refused before anything was written.
+    refused before anything was written. On a full image it made the five
+    switch variants of `5737b8e1…` (2026-12-21), each differing from the
+    checkpoint's own bitstream in one to three whole tables; it has not yet
+    changed a strap of the entropy source on a full image.
     `make strap-flow-test` (98 checks) runs the checks of `strap_diff.py`
     and `rom_record.py` on generated files, runs `strap_variant.tcl` in
     `tclsh` against a model of Vivado's commands
