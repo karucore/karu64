@@ -2526,6 +2526,17 @@ module karu64 #(
     //  would latch stale operands for load/M/F/V dependencies.
     // An IO page-table read is non-speculative. Let the current EX operation
     // drain, but do not admit a new one or take an interrupt until it finishes.
+    // A write to a CSR that decides whether a pending interrupt is taken keeps
+    // the next instruction out for one cycle: the condition has to be evaluated
+    // right after the write, and irq_take needs an empty ID/EX slot for that.
+    wire csr_irq_wr;
+    assign csr_irq_wr = issue_csr && (ex_sub == `CSR_RW || ex_sub == `CSR_RWI || ex_rs1 != 5'd0) &&
+          !ex_csr_addr[11] && ex_csr_addr[9:8] != 2'b00 &&
+          (ex_csr_addr[7:0] == 8'h00 ||     // xstatus
+           ex_csr_addr[7:0] == 8'h03 ||     // mideleg, hideleg
+           ex_csr_addr[7:0] == 8'h04 ||     // xie
+           ex_csr_addr[7:0] == 8'h44 ||     // xip
+           ex_csr_addr[7:0] == 8'h45);      // hvip
     wire id_accept;
     assign id_accept = ifu_valid && !ifu_fault_valid && !ifu_redir && !irq_take && !exec_busy && !immu_pte_io_pending
 `ifdef KARU_DBG
@@ -2535,7 +2546,7 @@ module karu64 #(
           && !debug_sba_pause_i
 `endif
 `endif
-          && (!ex_valid || (issuing && !issue_long));
+          && (!ex_valid || (issuing && !issue_long && !csr_irq_wr));
     assign ifu_take   = id_accept;
 
     //  Redirect on taken branch, ECALL/EBREAK or xRET.
