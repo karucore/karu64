@@ -27,6 +27,8 @@
 //	  D (5)  vle8 from VF: cause 13, mtval=VF, and vd UNCHANGED.
 //	  E (6)  vse8 spanning V1->VF: cause 15 AND the mapped V1 tail bytes
 //	         UNCHANGED (preflight = no side effects before the fault).
+//	         With elements 16..20 masked off, vse8/vle8 report VF+5, the
+//	         first ACTIVE element there; vle8ff trims instead.
 //	  F (7)  vle8ff spanning V1->VF: NO trap, vl trimmed to 16, first 16
 //	         bytes loaded, rest of vd undisturbed.
 //	  G (8)  vle8 from VR: fault once, m_trap demand-maps F2 + sfence and
@@ -435,7 +437,36 @@ s_driver:
 	addi	t0, t0, 1
 	li	t2, 16
 	bne	t0, t2, 1b
-3:
+3:	//	elements 16..20 masked off: mtval names the first ACTIVE element on VF
+	li	t0, TRAPS_VAR
+	sd	zero, 0(t0)
+	li	t0, 1
+	vsetvli	t0, t0, e64, m1, tu, mu
+	li	t1, 0xFFE0FFFF
+	vmv.s.x	v0, t1
+	li	t0, 32
+	vsetvli	t0, t0, e8, m1, tu, mu
+	li	t1, V1 + 0xFF0
+	li	s1, MTVAL_VAR
+	li	s2, VF + 5
+	vse8.v	v8, (t1), v0.t		//	-> cause 15
+	csrw	vstart, zero
+	ld	t0, 0(s1)
+	bne	t0, s2, fail_e
+	sd	zero, 0(s1)
+	vle8.v	v8, (t1), v0.t		//	-> cause 13
+	csrw	vstart, zero
+	ld	t0, 0(s1)
+	bne	t0, s2, fail_e
+	vle8ff.v v8, (t1), v0.t		//	NO trap; vl = 16 (karu) .. 21 (spike)
+	csrr	t0, vl
+	addi	t0, t0, -16
+	li	t2, 5
+	bgtu	t0, t2, fail_e
+	li	t0, TRAPS_VAR
+	ld	t1, 0(t0)
+	li	t2, 2
+	bne	t1, t2, fail_e		//	one trap each for vse8 and vle8
 
 	//	---- F: vle8ff trims at the page boundary, no trap ----
 	li	t0, TRAPS_VAR
