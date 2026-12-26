@@ -2675,6 +2675,12 @@ module karu64 #(
                           (sys_hfence_raw && !hfence_ill && !hfence_virtual);
     wire _unused_sv39;
     assign _unused_sv39 = &{csr_satp[0], csr_status_sum, csr_status_mxr, 1'b0};
+    //  A write to satp changes the address space of the next instruction at
+    //  once (vsatp when V=1). Refetch it: the prefetch buffers may still hold
+    //  up to 6 bytes behind the CSR instruction from the old address space.
+    wire csr_satp_wr;
+    assign csr_satp_wr = issue_csr && ex_csr_addr == 12'h180 && csr_exc == 0 &&
+          (ex_sub == `CSR_RW || ex_sub == `CSR_RWI || ex_rs1 != 5'd0);
     //  SFENCE.VMA and SINVAL.VMA redirect the IFU to the next PC: flush prefetch
     //  buffers and drop any in-flight IMMU walk via the IFU discard path, so
     //  the post-sfence stream is translated after the TLB/PWC flush.
@@ -2686,7 +2692,7 @@ module karu64 #(
 `endif
 `endif
                      (issue_bru && bru_taken) || sys_trap_ent || csr_ill_trap || sys_priv_ill || virtual_trap || v_vstart_trap || v_resv_trap || v_fpsew_trap || fsvs_trap || cbo_ill || sys_ill_trap || issue_vcrypto_trap || ifu_page_fault || lsu_page_fault || vlsu_page_fault || irq_take
-                     || sys_mret || sys_sret || sys_sfencevma || (cacheop_active && cacheop_fencei && cache_flush_done);
+                     || sys_mret || sys_sret || sys_sfencevma || csr_satp_wr || (cacheop_active && cacheop_fencei && cache_flush_done);
     assign ifu_redir_pc =
 `ifdef KARU_DBG
                            dbg_enter ? {32'b0, `KARUDBG_BASE} + {52'b0, `KARUDBG_ENTRY} :
@@ -2701,7 +2707,7 @@ module karu64 #(
 `endif
                            (sys_mret || sys_sret) ? ret_pc  :
                            (sys_trap_ent || csr_ill_trap || sys_priv_ill || virtual_trap || v_vstart_trap || v_resv_trap || v_fpsew_trap || fsvs_trap || cbo_ill || sys_ill_trap || issue_vcrypto_trap || ifu_page_fault || lsu_page_fault || vlsu_page_fault || irq_take) ? trap_vec :
-                           (sys_sfencevma || (cacheop_active && cacheop_fencei && cache_flush_done)) ? pc_next :
+                           (sys_sfencevma || csr_satp_wr || (cacheop_active && cacheop_fencei && cache_flush_done)) ? pc_next :
                                           bru_target;
 
     //  CSR request
