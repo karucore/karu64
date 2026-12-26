@@ -2660,7 +2660,10 @@ module karu_varith (
                     plw <= {WPW{1'b0}}; plwa <= {PWW{1'b0}};
                     wmul_q <= (BS_MUL && req_is_wmul);
                     //  FP fields + accumulator (mask seed deferred to run state: vd_q stale here)
-                    frm_q<=frm; frs1_q<=frs1_v; is_fp_q<=req_is_fp; fe<=0; fs<=0; gpass<=0;
+                    frm_q<=frm; is_fp_q<=req_is_fp; fe<=0; fs<=0; gpass<=0;
+                    //  an e32 scalar with a broken NaN box reads as the canonical NaN
+                    frs1_q<=(vsew == 3'd2 && frs1_v[63:32] != 32'hFFFF_FFFF)
+                        ? {32'hFFFF_FFFF, `FP_S_QNAN} : frs1_v;
                     fflags<=5'b0; fp_pend<=0;
 `ifdef KARU_EN_ZVK
                     ccop_q<=vcrypto_cop; chalf<=1'b0;
