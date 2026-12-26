@@ -355,6 +355,39 @@ int main(void){
         chkf("vfadd.vf masked+tail e32");
     }
 
+    //  ==== e32 .vf with an f register that is not NaN-boxed: reads as the canonical NaN ====
+    //  A C float is always boxed, so the scalar here is a raw double (low half: 2.0f).
+    {
+        uint32_t *g32=(uint32_t*)fg; uint64_t *g64=(uint64_t*)dg; double nb;
+        asm volatile("fmv.d.x %0,%1":"=f"(nb):"r"(0x3FF0000040000000ull));
+#define NB32(op) asm volatile("vsetvli t0,%[n],e32,m1,tu,mu\n vle32.v v8,(%[a])\n vmv.v.v v10,v8\n vmset.m v0\n" \
+            op "\n vse32.v v10,(%[d])\n"::[n]"r"(N),[a]"r"(fa),[s]"f"(nb),[d]"r"(fd):"t0","memory")
+#define NB64(op) asm volatile("vsetvli t0,%[n],e64,m2,tu,mu\n vle64.v v10,(%[w])\n vle64.v v12,(%[w])\n" \
+            "vsetvli t0,%[n],e32,m1,tu,mu\n vle32.v v8,(%[a])\n" op "\n" \
+            "vsetvli t0,%[n],e64,m2,tu,mu\n vse64.v v10,(%[d])\n" \
+            ::[n]"r"(N),[w]"r"(da),[a]"r"(fa),[s]"f"(nb),[d]"r"(dd):"t0","memory")
+        for(i=0;i<N;i++){ fa[i]=1.0f; da[i]=1.0; g32[i]=0x7FC00000u; g64[i]=0x7FF8000000000000ull; }
+        NB32("vfadd.vf v10,v8,%[s]");       chkf("vfadd.vf unboxed");
+        NB32("vfmv.v.f v10,%[s]");          chkf("vfmv.v.f unboxed");
+        NB32("vfmerge.vfm v10,v8,%[s],v0"); chkf("vfmerge.vfm unboxed");
+        NB64("vfwadd.vf v10,v8,%[s]");      chkd("vfwadd.vf unboxed");
+        NB64("vfwsub.vf v10,v8,%[s]");      chkd("vfwsub.vf unboxed");
+        NB64("vfwadd.wf v10,v12,%[s]");     chkd("vfwadd.wf unboxed");
+        NB64("vfwsub.wf v10,v12,%[s]");     chkd("vfwsub.wf unboxed");
+        NB64("vfwmul.vf v10,v8,%[s]");      chkd("vfwmul.vf unboxed");
+        NB64("vfwmacc.vf v10,%[s],v8");     chkd("vfwmacc.vf unboxed");
+        NB64("vfwnmacc.vf v10,%[s],v8");    chkd("vfwnmacc.vf unboxed");
+        NB64("vfwmsac.vf v10,%[s],v8");     chkd("vfwmsac.vf unboxed");
+        NB64("vfwnmsac.vf v10,%[s],v8");    chkd("vfwnmsac.vf unboxed");
+        //  only element 0 takes the scalar
+        for(i=1;i<N;i++) g32[i]=0x3F800000u;
+        NB32("vfmv.s.f v10,%[s]");          chkf("vfmv.s.f unboxed");
+        NB32("vfslide1up.vf v10,v8,%[s]");  chkf("vfslide1up.vf unboxed");
+        //  only element vl-1 takes the scalar
+        g32[0]=0x3F800000u; g32[N-1]=0x7FC00000u;
+        NB32("vfslide1down.vf v10,v8,%[s]"); chkf("vfslide1down.vf unboxed");
+    }
+
     if(fails){ sio_puts("[VFP] FAILURES: "); put_dec(fails); sio_putc('\n'); }
     else       sio_puts("[VFP] ALL PASS\n");
     sio_putc(4);
