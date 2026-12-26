@@ -272,7 +272,7 @@ module karu64 #(
     wire [`AXI_DATA_W-1:0]  ifu_rdata_w;
     wire [`AXI_RESP_W-1:0]  ifu_rresp_w;
     wire                    ifu_rlast_w, ifu_rvalid_w;
-    wire                    icache_flush;   //  = sys_fencei (assigned after it is defined)
+    wire                    icache_flush;   //  completion of FENCE.I (assigned below)
     //  Fetch-side read master after the optional I-cache. This and the IMMU
     //  share the external imem AXI read channel through the sticky arbiter below.
     wire [`AXI_ID_W-1:0]    ifm_arid;
@@ -2662,7 +2662,10 @@ module karu64 #(
     //  hold pre-store, stale instructions) are flushed -- self-modifying code.
     wire sys_fencei;
     assign sys_fencei = issue_sys && ex_sub == `SYS_FENCEI;
-    assign icache_flush = sys_fencei
+    //  The IFU keeps fetching until the platform completes the request, so a
+    //  line can still come from an external cache that holds old code.
+    //  Invalidate the I-cache at completion, together with the redirect.
+    assign icache_flush = (cacheop_active && cacheop_fencei && cache_flush_done)
 `ifdef KARU_DBG_SBA
                         || dbg_sba_flush
 `endif
