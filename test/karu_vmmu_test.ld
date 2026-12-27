@@ -22,6 +22,8 @@ SECTIONS
 	. = 0x80009000;	.ucode : { *(.ucode) }
 	. = 0x8000a000;	.pbmtfault : { *(.pbmtfault) }
 	ASSERT(. <= 0x8000b000, "vector PBMT fault code exceeds reserved page")
+	. = 0x8000b000;	.code2 : { *(.code2) }
+	ASSERT(. <= 0x8000c000, "vector MMU code exceeds second page")
 
 	/DISCARD/ : { *(.comment) *(.riscv.attributes) }
 }

@@ -694,6 +694,7 @@ module karu64 #(
     wire [31:0] vlsu_fault_index;   //  declared here: read below before its driver
     wire vlsu_fault_bus;   //  declared here: read below before its driver
     wire vlsu_fault_abort;   //  declared here: read below before its driver
+    wire vlsu_load_elem;   //  declared here: read below before its driver
     karu_csr csr (
         .clk(clk), .rst(rst),
 `ifdef KARU_DBG
@@ -750,7 +751,7 @@ module karu64 #(
         .retire(perf_retire), .cyc_in(perf_cyc), .time_in(csr_time_in), .hpm_events(hpm_events),
         .vset_req(vset_req), .vset_vtype(vset_vtype), .vset_vl(vset_vl),
         .v_retire(v_op_retire),
-        .v_fault_start_we((vlsu_fault_abort && vlsu_fault_bus)
+        .v_fault_start_we((vlsu_fault_abort && (vlsu_fault_bus || vlsu_load_elem))
 `ifdef KARU_DBG_TRIGGERS
                          || trigger_v_abort || (vlsu_fault_abort && trigger_v_progress)
 `endif
@@ -1013,6 +1014,7 @@ module karu64 #(
     assign vlsu_strided = (ex_sub == `VLSU_VLSE) || (ex_sub == `VLSU_VSSE) || vlsu_unitseg;
     wire        vlsu_pelem;    //  per-element engine
     assign vlsu_pelem = vlsu_indexed || vlsu_strided;
+    assign vlsu_load_elem = vlsu_pelem && !vlsu_st;
     //  segment field count nf (1..8) from the insn (vector LS is never RVC).
     //  For non-per-element ops the engine ignores it.
     wire [3:0]  vlsu_nf;
@@ -2500,7 +2502,8 @@ module karu64 #(
                          || (lsu_xlate2_active && !lsu_walk2_armed && !dmmu_own_v
                              && dmmu_done && dmmu_fault);
     //  V2/V3: the VLSU preflight hit a translation fault and aborted with no
-    //  architectural side effects (precise; vstart stays 0). Trap exactly
+    //  architectural side effects (precise; vstart stays 0, except that a
+    //  per-element load keeps the elements before the fault). Trap exactly
     //  like a scalar load/store page fault: cause/tval come from the DMMU
     //  (its fault_va/fault_cause regs hold until the next walk, which cannot
     //  start before the trap -- the VLSU still owns the FU this cycle).

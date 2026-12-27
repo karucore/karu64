@@ -73,7 +73,9 @@ module karu_vlsu #(
     //  -- translation preflight (phase V2, doc/architecture.md) --
     //  Every memory access is translated through karu64's shared DMMU BEFORE
     //  any VRF write or store side effect (precise by construction; vstart
-    //  stays 0 across a fault). Pointer masking precedes translation and
+    //  stays 0 across a fault). Per-element LOADS translate as they go: they
+    //  keep the elements before the fault, and fault_index becomes vstart.
+    //  Pointer masking precedes translation and
     //  applies to each final effective address, not to its base operand.
     output reg          xlate_req,      //  1-cycle pulse
     output reg  [63:0]  xlate_va,
@@ -83,7 +85,8 @@ module karu_vlsu #(
     input  wire [63:0]  xlate_pa,
     input  wire [1:0]   xlate_pbmt,
     output reg          fault_abort,    //  pulse: op aborted on a translation fault
-                                        //  (no architectural side effects occurred);
+                                        //  (no architectural side effects occurred,
+                                        //  except for per-element loads, see above);
                                         //  the core traps with the DMMU cause/VA
     output reg          trim_req,       //  pulse: fault-only-first trimmed vl
     output reg          fault_bus,      // fault_abort describes an AXI error
@@ -669,8 +672,9 @@ module karu_vlsu #(
                 //  misses hit the DMMU TLB (1 cycle). On a pelem STORE this runs
                 //  twice: pe_pass1 walks every active element fault-checking
                 //  only, so no byte is stored before all addresses prove good.
-                //  Loads are single-pass: nothing architectural happens until
-                //  S_PE_WB, so an inline fault aborts (or ff-trims) cleanly. ----
+                //  Loads are single-pass: an inline fault writes back the elements
+                //  before it (or ff-trims). A restart from element 0 would read
+                //  device registers a second time. ----
 `ifdef KARU_DBG_TRIGGERS
                 S_WATCH_ADDR: begin
                     // Separate indexed/strided address generation and pointer
@@ -706,21 +710,17 @@ module karu_vlsu #(
                 end
                 S_PE_XLAW: if (xlate_done) begin
                     if (xlate_fault) begin
-`ifdef KARU_DBG_TRIGGERS
-                        if (watch_q) fault_index<=pe_i;
-`endif
+                        fault_index<=pe_i;
                         //  ff LOAD past element 0: trim vl to the faulting element
                         //  and write back what loaded so far (peb holds < pe_i;
                         //  a partially-loaded first-faulting segment is allowed).
                         if (ff_q && !st_q && pe_i != 32'd0) begin
                             trim_req<=1; trim_vl<=pe_i; pe_vl<=pe_i;
                             rg<=0; state<=S_PE_WB;
+                        end else if (!st_q) begin
+                            fault_pending<=1; rg<=0; state<=S_PE_WB;
                         end else begin
-`ifdef KARU_DBG_TRIGGERS
-                            if (watch_q && !st_q) begin fault_pending<=1; rg<=0; state<=S_PE_WB; end
-                            else
-`endif
-                            begin fault_abort<=1; state<=S_IDLE; end
+                            fault_abort<=1; state<=S_IDLE;
                         end
                     end else begin
                         pe_pp0 <= xlate_pa[63:12];  pe_pp1 <= xlate_pa[63:12];
@@ -736,18 +736,14 @@ module karu_vlsu #(
                 end
                 S_PE_XLBW: if (xlate_done) begin
                     if (xlate_fault) begin
-`ifdef KARU_DBG_TRIGGERS
-                        if (watch_q) fault_index<=pe_i;
-`endif
+                        fault_index<=pe_i;
                         if (ff_q && !st_q && pe_i != 32'd0) begin
                             trim_req<=1; trim_vl<=pe_i; pe_vl<=pe_i;
                             rg<=0; state<=S_PE_WB;
+                        end else if (!st_q) begin
+                            fault_pending<=1; rg<=0; state<=S_PE_WB;
                         end else begin
-`ifdef KARU_DBG_TRIGGERS
-                            if (watch_q && !st_q) begin fault_pending<=1; rg<=0; state<=S_PE_WB; end
-                            else
-`endif
-                            begin fault_abort<=1; state<=S_IDLE; end
+                            fault_abort<=1; state<=S_IDLE;
                         end
                     end else begin
                         pe_pp1 <= xlate_pa[63:12];
