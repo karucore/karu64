@@ -213,6 +213,7 @@ module karu_vlsu #(
 
     //  ---- translation state (V2 preflight) ----
     reg         ff_q;                   //  latched fault-only-first
+    reg         trim_hold;              //  second-page trim, announced with done
     //  contiguous path: the whole group spans at most ONE 4 KiB boundary
     //  (8 regs x VLENB + misalign << 4096 -- guarded below), so two page
     //  translations cover every granule. vp0 = first accessed VA page;
@@ -453,7 +454,7 @@ module karu_vlsu #(
                     base_q<=base; vd_q<=vd; st_q<=is_store; vta_q<=vta;
                     dpmlen_q<=dpmlen; pm_virtual_q<=pm_virtual;
                     vm_q<=vm; vma_q<=vma; v0_q<=v0mask; eew_q<=eew;
-                    ff_q<=ff; xc_v<=0;
+                    ff_q<=ff; trim_hold<=0; xc_v<=0;
                     pelem_q<=use_pelem; fault_bus<=0; fault_pending<=0;
 `ifdef KARU_DBG_TRIGGERS
                     watch_q<=debug_watch_enable_i; watch_checked<=0; watch_pending<=0;
@@ -553,7 +554,9 @@ module karu_vlsu #(
                         //  fallback is belt-and-braces for a straddling first
                         //  active element. Anything else traps.
                         if (ff_q && !st_q && (ff_vl != 32'd0 || act_lo_q != 32'd0)) begin
-                            trim_req<=1;
+                            //  A read below may still end in a bus error on element 0,
+                            //  and that trap must find vl unchanged: trim with done.
+                            trim_hold<=1;
                             trim_vl<= (ff_vl != 32'd0) ? ff_vl : act_lo_q;
                             nbytes <= (ff_vl != 32'd0) ? ff_nb : vst_b;
                             n_mg   <= (({26'b0, boff} + ((ff_vl != 32'd0) ? ff_nb : vst_b)) + 32'd15) >> 4;
@@ -594,7 +597,8 @@ module karu_vlsu #(
                 S_LDWR: begin
                     vg_we<=1; vg_wd<=rg_reg; vg_wg<=rg_off; vg_wdata<=asm_gran; vg_wbe<=asm_be;
                     if ((vst_b >= nbytes) || (({26'b0, rg_next} << 4) >= nbytes)) begin
-                        done<=!fault_pending; fault_abort<=fault_pending; state<=S_IDLE;
+                        done<=!fault_pending; fault_abort<=fault_pending;
+                        trim_req<=trim_hold; state<=S_IDLE;
                     end
                     else rg<=rg+1;
                 end
@@ -837,6 +841,7 @@ module karu_vlsu #(
                 if (st_q) begin fault_abort<=1; state<=S_IDLE; end
                 else begin
                     fault_pending<=!(ff_q && (pelem_q ? pe_i != 0 : err_index != 0));
+                    trim_hold<=0;
                     if (ff_q && (pelem_q ? pe_i != 0 : err_index != 0)) begin
                         trim_req<=1; trim_vl<=pelem_q ? pe_i : err_index;
                     end

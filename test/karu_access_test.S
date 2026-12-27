@@ -437,6 +437,57 @@ tagged_done:
 store_alias:
     vse64.v v8,(t0)
     CHECK
+    // Fault-only-first loads whose second page is not mapped. VA 0x40000000
+    // is 2 MiB of RAM, VA 0x40400000 is 2 MiB without RAM behind it (DECERR).
+    li t0,0x80002008
+    li t1,0x20001401              // next level at 0x80005000
+    sd t1,0(t0)
+    li t0,0x80005000
+    li t1,0x200000cf              // physical 0x80000000
+    sd t1,0(t0)
+    sd zero,8(t0)
+    li t1,0x240000cf              // physical 0x90000000
+    sd t1,16(t0)
+    sd zero,24(t0)
+    addi s0,s0,1
+    li s3,0
+    li t1,0x8000000000080002
+    csrw satp,t1
+    sfence.vma
+    la t1,ff_second_page
+    csrw mepc,t1
+    li t1,0x1800
+    csrc mstatus,t1
+    li t1,0x800
+    csrs mstatus,t1
+    mret
+ff_second_page:
+    // The first page is RAM: no trap, vl = 8. The vector instruction right
+    // behind the load must already use this vl.
+    vsetivli zero,16,e32,m2,tu,mu
+    vmv.v.i v12,1
+    li t0,0x401fffe0
+    vle32ff.v v8,(t0)
+    vmv.v.i v12,2
+    csrr t1,vl
+    li t2,8
+    bne t1,t2,fail
+    vmv.x.s t1,v12
+    li t2,2
+    bne t1,t2,fail
+    vmv.x.s t1,v13                // element 8
+    li t2,1
+    bne t1,t2,fail
+    // Bus error on the first page: element zero traps, and vl must not have
+    // been trimmed for the second page.
+    vsetivli zero,16,e32,m2,tu,mu
+    li t0,0x405fffe0
+    ARM 5,t0
+    vle32ff.v v8,(t0)
+    CHECK
+    csrr t1,vl
+    li t2,16
+    bne t1,t2,fail
     // PTW refill errors become access faults, not page faults or stale PTEs.
     la t0,fetch_target
     ARM 1,t0
