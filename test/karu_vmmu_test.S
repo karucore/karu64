@@ -50,6 +50,9 @@
 //	         destination or memory; a load-filled D=0 TLB entry still rejects
 //	         stores. Software sets A/D, flushes and successfully retries.
 //	  O (16) invalid PTE (V=0): vector load -> cause 13.
+//	  P (17) strided/indexed/segment loads whose element 1 faults keep
+//	         element 0 across the restart. s_vtrap changes the word of
+//	         element 0 before the retry, like a register that a read clears.
 //	exit 0 = all pass. The harness prints "[HTIF] exit <code>".
 
 // Reuse the full vector/translation suite with PMA, NC and IO mappings.
@@ -257,6 +260,8 @@ s_skip:
 	csrw	sepc, t0
 	j	s_vtrap_ret
 s_map_retry:
+	li	t0, F0 + 0xF00		//	phase P: element 0 changes after the read
+	sd	zero, 0(t0)
 	li	t0, L0T + 8*8		//	L0[8] = VR2 leaf
 	li	t1, LEAF_F2
 	sd	t1, 0(t0)
@@ -951,7 +956,9 @@ n_load_fault:
 	li	t2, 13
 	bne	t1, t2, fail_o
 	csrw	vstart, zero
+	j	p_start
 
+all_pass:
 	li	t0, 1			//	exit 0: all pass
 	j	write_tohost
 fail_a:	li	t0, (2 << 1) | 1
@@ -1199,3 +1206,64 @@ pbmt_fault_fail:
 	ori t0, t0, 1
 	j write_tohost
 #endif
+
+//	Second code page: the first one (.text.boot) is almost full.
+	.section .code2, "ax"
+	.balign 4
+p_start:
+	//	---- P: a restarted element load must not read element 0 again.
+	//	The specification demands this for IO pages (vmmu-pbmt-test, mode 2)
+	//	and allows a second read of plain memory; the VLSU treats both alike.
+	li	t0, SMODE_VAR		//	demand-map VR2 + retry
+	li	t1, 1
+	sd	t1, 0(t0)
+	li	s0, 0			//	0 vlse32, 1 vluxei32 (vd = vs2), 2 vlsseg2e32
+p_next:
+	li	t0, L0T + 8*8		//	element 1 is on VR2: unmapped
+	sd	zero, 0(t0)
+	sfence.vma
+	li	t0, F0 + 0xF00
+	li	s1, 0x0123456789ABCDEF
+	sd	s1, 0(t0)
+	li	t0, STRAPS_VAR
+	sd	zero, 0(t0)
+	li	t0, 2
+	vsetvli	t0, t0, e32, m1, tu, mu
+	li	t1, V0 + 0xF00
+	li	t2, VR2 - V0 - 0xF00
+	li	t0, 1
+	beq	s0, t0, 1f
+	bgtu	s0, t0, 2f
+	vlse32.v v8, (t1), t2
+	j	3f
+1:	vid.v	v8
+	vmul.vx	v8, v8, t2		//	byte offsets 0 and VR2 - V0 - 0xF00
+	vluxei32.v v8, (t1), v8
+	j	3f
+2:	vlsseg2e32.v v8, (t1), t2
+	li	t1, V0 + 0xF10
+	vse32.v	v9, (t1)		//	field 1
+	li	t1, F0 + 0xF10
+	lw	t0, 0(t1)
+	srli	t2, s1, 32
+	bne	t0, t2, fail_p
+3:	li	t1, V0 + 0xF10
+	vse32.v	v8, (t1)
+	li	t1, F0 + 0xF10
+	lw	t0, 0(t1)
+	sext.w	t2, s1
+	bne	t0, t2, fail_p		//	element 0: the value before the fault
+	lw	t0, 4(t1)
+	li	t1, F2
+	lw	t2, 0(t1)
+	bne	t0, t2, fail_p		//	element 1
+	li	t0, STRAPS_VAR
+	ld	t1, 0(t0)
+	li	t2, 1
+	bne	t1, t2, fail_p		//	exactly one trap
+	addi	s0, s0, 1
+	li	t0, 3
+	bne	s0, t0, p_next
+	j	all_pass
+fail_p:	li	t0, (17 << 1) | 1
+	j	write_tohost

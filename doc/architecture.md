@@ -193,6 +193,8 @@ Access faults use causes 1/5/7, distinct from page faults 12/13/15, and report
 the corresponding virtual address. Vector loads commit their buffered prefix
 before a bus-error trap, with `vstart` identifying the failed element; a
 fault-only-first load instead trims `vl` for a fault after element zero.
+Strided, indexed and segment loads also commit this prefix before a page-fault
+trap, so a restart does not read the earlier elements again.
 Posted contiguous stores remain architecturally active through the final B
 response, retain virtual-address metadata, and cancel their queued suffix on
 error. Per-element/device stores wait for their response. A bus-error store
