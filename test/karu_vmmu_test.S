@@ -437,7 +437,9 @@ s_driver:
 	addi	t0, t0, 1
 	li	t2, 16
 	bne	t0, t2, 1b
-3:	//	elements 16..20 masked off: mtval names the first ACTIVE element on VF
+3:
+#if TEST_PBMT == 0		//	the code page has no room for this in the PBMT builds
+	//	elements 16..20 masked off: mtval names the first ACTIVE element on VF
 	li	t0, TRAPS_VAR
 	sd	zero, 0(t0)
 	li	t0, 1
@@ -467,6 +469,7 @@ s_driver:
 	ld	t1, 0(t0)
 	li	t2, 2
 	bne	t1, t2, fail_e		//	one trap each for vse8 and vle8
+#endif
 
 	//	---- F: vle8ff trims at the page boundary, no trap ----
 	li	t0, TRAPS_VAR
