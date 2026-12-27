@@ -340,6 +340,9 @@ module karu_vlsu #(
     assign ff_vl = ff_bytes[31:0] >> eew_q;
     wire [31:0] ff_nb;
     assign ff_nb = ff_vl << eew_q;
+    wire [63:0] pg1_elem;               //  element pe_i, searched on that page
+    assign pg1_elem = base_q + ({32'b0, pe_i} << eew_q);
+    reg         pg1_named;              //  xlate_va is that of an active element
     wire        pe_act;
     assign pe_act = vm_q || v0_q[pe_i[7:0]];
     wire [31:0] rbyte0;  //  flat dest/src byte base
@@ -368,7 +371,7 @@ module karu_vlsu #(
     //  the per-element 1-or-2 page xlate (PE_XL*).
     localparam [5:0] S_XLT0=6'd27, S_XLT0W=6'd28, S_XLT1=6'd29, S_XLT1W=6'd30,
                S_PE_XLA=6'd31, S_PE_XLAW=6'd32, S_PE_XLB=6'd33, S_PE_XLBW=6'd34,
-               S_DRAIN=6'd35;
+               S_DRAIN=6'd35, S_XLT1F=6'd38;
     reg [5:0] state;
 `ifdef KARU_DBG_TRIGGERS
     localparam [5:0] S_WATCH=6'd36, S_WATCH_ADDR=6'd37;
@@ -542,7 +545,19 @@ module karu_vlsu #(
                 end
                 S_XLT1: begin
                     xlate_req<=1; xlate_va<=pg1_base; xlate_st<=st_q;
-                    state<=S_XLT1W;
+                    pg1_named<=vm_q; state<=S_XLT1W;
+                end
+                //  The page faulted and its first elements may be masked off:
+                //  translate again at the first ACTIVE element there, so that
+                //  the DMMU reports its address (tval, GPA).
+                S_XLT1F: begin
+                    if (pe_act) begin
+                        xlate_req<=1; xlate_st<=st_q;
+                        //  an element that begins on the first page faults here
+                        xlate_va<=(pg1_elem[63:12] == pg1_raw[63:12])
+                                  ? pm_addr(pg1_elem) : pg1_base;
+                        pg1_named<=1; state<=S_XLT1W;
+                    end else pe_i<=pe_i + 32'd1;
                 end
                 S_XLT1W: if (xlate_done) begin
                     if (xlate_fault) begin
@@ -558,6 +573,8 @@ module karu_vlsu #(
                             nbytes <= (ff_vl != 32'd0) ? ff_nb : vst_b;
                             n_mg   <= (({26'b0, boff} + ((ff_vl != 32'd0) ? ff_nb : vst_b)) + 32'd15) >> 4;
                             state  <= ((ff_vl != 32'd0) && (vst_b < ff_nb)) ? S_MEMRD : S_LDWR;
+                        end else if (!pg1_named) begin
+                            pe_i<=ff_vl; state<=S_XLT1F;
                         end else begin
                             fault_abort<=1; state<=S_IDLE;
                         end
