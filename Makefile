@@ -980,7 +980,7 @@ $(VMMU_PBMT_HEXS): $(BUILD)/karu_vmmu_pbmt_%.hex: $(BUILD)/karu_vmmu_pbmt_%.elf
 .PHONY: eth-bridge-test plic-test uart-rx-test
 # FPGA UART receive path. tb_uart_rx drives the receiver alone;
 # tb_ns16550_loop drives karu_ns16550 with its real serializers in loopback,
-# reading as an 8250 driver does. Two mutants must fail:
+# reading as an 8250 driver does. Three mutants must fail:
 #  * uart_rx with the old ack rule (honoured only while tmr != 0), which made
 #    a driver read about one console byte in 41 twice. It must fail through
 #    the receiver's own assertion, through tb_uart_rx with assertions off,
@@ -988,7 +988,9 @@ $(VMMU_PBMT_HEXS): $(BUILD)/karu_vmmu_pbmt_%.hex: $(BUILD)/karu_vmmu_pbmt_%.elf
 #  * karu_ns16550 with the old pop one cycle after the RBR read, which lost
 #    a byte completing on the read edge. It must fail through the wrapper's
 #    own assertion and, with assertions off, through the loopback's
-#    collision case.
+#    collision case;
+#  * uart_tx with the CTS pin directly in rdy. It must fail through the
+#    loopback's CTS section.
 uart-rx-test: | $(BUILD)
 	mkdir -p $(BUILD)/uart-rx
 	iverilog -g2012 -Irtl -s tb_uart_rx -o $(BUILD)/uart-rx/tb_uart_rx test/tb_uart_rx.sv flow/fpga/uart_rx.v
@@ -1029,6 +1031,14 @@ uart-rx-test: | $(BUILD)
 		echo 'late-pop mutant NOT detected by the ns16550 loopback'; exit 1; fi
 	grep -q 'byte completing on the read edge stays ready' $(BUILD)/uart-rx/late-bench.log
 	@echo "detected late-pop mutant: wrapper assertion and $$(grep -o 'FAIL ns16550 loop check.*' $(BUILD)/uart-rx/late-bench.log | head -1)"
+	sed 's/fin && cts_s;/fin \&\& cts;/' flow/fpga/uart_tx.v > $(BUILD)/uart-rx/uart_tx_mutant.v
+	test "$$(diff flow/fpga/uart_tx.v $(BUILD)/uart-rx/uart_tx_mutant.v | grep -c '^>')" = 1
+	iverilog -g2012 -Irtl -s tb_ns16550_loop -o $(BUILD)/uart-rx/tb_ns16550_loop_cts test/tb_ns16550_loop.sv \
+		flow/fpga/karu_ns16550.v $(BUILD)/uart-rx/uart_tx_mutant.v flow/fpga/uart_rx.v
+	@if vvp -n $(BUILD)/uart-rx/tb_ns16550_loop_cts > $(BUILD)/uart-rx/cts-bench.log 2>&1; then \
+		echo 'uart_tx CTS mutant NOT detected by the ns16550 loopback'; exit 1; fi
+	grep -q 'thr_ready holds until a clock edge' $(BUILD)/uart-rx/cts-bench.log
+	@echo "detected uart_tx CTS mutant: $$(grep -o 'FAIL ns16550 loop check.*' $(BUILD)/uart-rx/cts-bench.log | head -1)"
 plic-test: | $(BUILD)
 	iverilog -g2012 -s tb_plic -o $(BUILD)/tb_plic test/tb_plic.sv rtl/karu_plic.v rtl/karu_plic_assert.sv
 	vvp $(BUILD)/tb_plic
