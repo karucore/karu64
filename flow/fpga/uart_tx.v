@@ -24,7 +24,17 @@ module uart_tx #(
 	reg [3:0]			idx;			//	index to tx buffer / fsm
 	reg					fin;			//	1=done
 
-	assign	rdy = fin && cts;
+	//	---- asynchronous CTS-pad synchronizer ----
+	//	cts is an async external pin, like rxd in uart_rx.v. rdy releases a THR
+	//	write that waits on the bus, so one edge of cts decides several flip-flops
+	//	of the write handshake (karu_mem.v, karu_ddr_xbar.v, karu_axi_mem.v). They
+	//	must all see the same value: if only some see the edge, the write never
+	//	gets its response. 0 = nothing is sent before the pin has been sampled.
+	(* ASYNC_REG = "TRUE" *) reg [2:0] cts_sync = 3'b000;
+	always @(posedge clk) cts_sync <= {cts_sync[1:0], cts};
+	wire cts_s = cts_sync[2];
+
+	assign	rdy = fin && cts_s;
 
 	always @(posedge clk) begin
 

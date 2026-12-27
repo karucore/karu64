@@ -18,7 +18,10 @@
 //	pop was one cycle after the read, the new byte's ready flag was cleared
 //	and the byte was lost (review 2026-11-17).
 //
-//	make uart-rx-test runs this bench against both mutants; each must fail.
+//	Before it, CTS moves between two clock edges. thr_ready goes into the bus
+//	handshake, so it may only change on a clock edge.
+//
+//	make uart-rx-test runs this bench against the mutants; each must fail.
 
 `timescale 1ns/1ps
 
@@ -26,6 +29,7 @@ module tb_ns16550_loop;
 	reg			clk = 1'b0;
 	reg			rst = 1'b1;
 	reg			re = 1'b0, we = 1'b0;
+	reg			cts = 1'b1;
 	reg [2:0]	raddr = 3'd0;
 	reg [7:0]	wstrb = 8'h00;
 	reg [63:0]	wdata = 64'h0;
@@ -37,7 +41,7 @@ module tb_ns16550_loop;
 	karu_ns16550 #(.CPU_CLK_HZ(75000000)) dut (
 		.clk(clk), .rst(rst), .re(re), .raddr(raddr), .we(we), .wstrb(wstrb),
 		.wdata(wdata), .rdata(rdata), .uart_txd(txd), .uart_rxd(txd),
-		.uart_rts(rts), .uart_cts(1'b1), .intr(intr), .thr_ready(thr_ready));
+		.uart_rts(rts), .uart_cts(cts), .intr(intr), .thr_ready(thr_ready));
 
 	localparam [7:0] LSR_DR = 8'h01, LSR_THRE = 8'h20;
 
@@ -191,6 +195,15 @@ module tb_ns16550_loop;
 		end
 		check(sb_rd == sb_wr, "streamed bytes: each delivered exactly once");
 		repeat (8000) @(posedge clk);
+
+		//	---- CTS is an asynchronous pin: move it between clock edges ----
+		wait_lsr(LSR_THRE, "transmitter ready before the CTS edges");
+		for (n = 0; n < 16; n = n + 1) begin
+			@(negedge clk); cts = !cts;
+			#1 check(thr_ready == !cts, "thr_ready holds until a clock edge when CTS moves");
+			repeat (4) @(negedge clk);
+			check(thr_ready == cts, "CTS reaches thr_ready");
+		end
 
 		//	---- RBR read around the completion edge of the next byte ----
 		for (n = 0; n < 6; n = n + 1) begin
