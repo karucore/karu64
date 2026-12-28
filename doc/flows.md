@@ -213,7 +213,7 @@ make tvm-test tvm-test-spike cbogate-test cbogate-test-spike
 make supm-test supm-test-spike vsupm-test vsupm-test-spike
 make sstc-test sstc-test-spike
 make vmmu-pbmt-test vmmu-pbmt-test-spike icache-unit-test mem-stream-test
-make vmmu-pbmt-fault-test eth-bridge-test plic-test axi-bram-burst-test
+make vmmu-pbmt-fault-test eth-bridge-test eth-rx-crc-test plic-test axi-bram-burst-test
 make uart-rx-test
 make keccak-sponge-pbmt-test
 make irq-test ddr-irq-test

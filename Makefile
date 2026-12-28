@@ -977,7 +977,7 @@ $(VMMU_PBMT_HEXS): $(BUILD)/karu_vmmu_pbmt_%.hex: $(BUILD)/karu_vmmu_pbmt_%.elf
 	$(XCHAIN)objcopy -O binary $< $(BUILD)/karu_vmmu_pbmt_$*.bin
 	hexdump -v -e '1/8 "%016x\n"' $(BUILD)/karu_vmmu_pbmt_$*.bin > $@
 .PHONY: vmmu-pbmt-test vmmu-pbmt-test-spike icache-unit-test
-.PHONY: eth-bridge-test plic-test uart-rx-test
+.PHONY: eth-bridge-test eth-rx-crc-test plic-test uart-rx-test
 # FPGA UART receive path. tb_uart_rx drives the receiver alone;
 # tb_ns16550_loop drives karu_ns16550 with its real serializers in loopback,
 # reading as an 8250 driver does. Two mutants must fail:
@@ -1043,6 +1043,15 @@ eth-bridge-test: | $(BUILD)
 	iverilog -g2012 -Irtl -DKARU_ETH_SGMII -s tb_eth_bridge -o $(BUILD)/tb_eth_bridge_sgmii \
 		test/tb_eth_bridge.sv flow/fpga/eth/karu_eth.v flow/fpga/eth/karu_eth_assert.sv
 	vvp $(BUILD)/tb_eth_bridge_sgmii
+# Frames with a wrong FCS must be dropped and counted, by the real LiteEth cores.
+ETH_RX_CRC_BUILD = verilator --binary --timing -j 4 -Irtl -Wno-WIDTH -Wno-TIMESCALEMOD \
+		-Wno-CASEINCOMPLETE -Wno-CMPCONST -Wno-COMBDLY -Wno-UNOPTFLAT --top-module tb_eth_rx_crc \
+		test/tb_eth_rx_crc.sv flow/fpga/eth/karu_eth.v flow/fpga/eth/eth_sim_prims.v
+eth-rx-crc-test: | $(BUILD)
+	$(ETH_RX_CRC_BUILD) flow/fpga/eth/liteeth_core.v -Mdir $(BUILD)/Veth_rx_crc
+	$(BUILD)/Veth_rx_crc/Vtb_eth_rx_crc
+	$(ETH_RX_CRC_BUILD) flow/fpga/eth/liteeth_core_gmii.v -Mdir $(BUILD)/Veth_rx_crc_sgmii -DKARU_ETH_SGMII
+	$(BUILD)/Veth_rx_crc_sgmii/Vtb_eth_rx_crc
 vmmu-pbmt-test: $(VERI_FP_BIN) $(VMMU_PBMT_HEXS)
 	@set -eu; for mode in 1 2; do \
 	  logfile=$(BUILD)/vmmu-pbmt-$$mode.log; \
