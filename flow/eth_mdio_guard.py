@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # eth_mdio_guard.py <liteeth_core.v>
 # Post-process a generated LiteEth standalone core for the karu64 DDR/SGMII builds.
-# Two idempotent transforms (each a no-op if already applied / not present):
+# Three idempotent transforms (each a no-op if already applied / not present):
 #
 #  1) MDIO IOBUF guard -- wrap the LiteEth MDIO `IOBUF` in `KARU_ETH_NO_MDIO_IOBUF`
 #     (-> `assign <data_r> = 1'b1;` when set). With the define the build drops the
@@ -15,6 +15,11 @@
 #     (`[Place 30-1114] Floating OSERDES ODDRE1`). eth_tx is independently clocked by
 #     clk125 (CRG: eth_tx_clk = clock_pads.rx), so the forward is dead weight: replace
 #     the ODDRE1 with `assign gmii_clocks_gtx = 1'b0;`.
+#
+#  3) RX frame check -- the CRC checker compares the FCS only where `last_be` is set,
+#     but the 8-bit PHYs of the pinned LiteEth drive only `last`. Frames with a wrong
+#     FCS then pass as good ones, so feed `last_be` from `last`. LiteEth repaired this
+#     in c52415c (2026-09-28). With such a pin this transform is a no-op.
 #
 # Called by flow/fpga/eth/regen.sh after each core is generated (reproducible, not a hand-edit).
 import re, sys
@@ -51,6 +56,12 @@ if m2:
     )
     s = s[:m2.start(1)] + repl + s[m2.end(1):]
     changed.append("gtx ODDRE1 removed (.Q=%s)" % net)
+
+# 3) RX frame check
+m3 = re.search(r"assign core_rx_preamble_sink_payload_last_be = (\w+)_source_payload_last_be;", s)
+if m3 and not re.search(r"(?m)^\s*(assign )?%s_source_payload_last_be <?= " % m3.group(1), s):
+    s = s.replace(m3.group(0), "assign core_rx_preamble_sink_payload_last_be = %s_source_last;" % m3.group(1))
+    changed.append("RX frame check enabled (last_be = %s_source_last)" % m3.group(1))
 
 if s != orig:
     open(path, "w").write(s)
