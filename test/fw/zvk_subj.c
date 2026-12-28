@@ -16,10 +16,10 @@ static uint32_t ref[16] __attribute__((aligned(32)));
 
 static int fails;
 
-//  Trap handler for the SEW-legality cases: count cause-2 traps and skip the
+//  Trap handler for the SEW/LMUL-legality cases: count cause-2 traps and skip the
 //  faulting (4-byte) instruction. Uses t0 AND t1, and mret does NOT restore GPRs,
 //  so any inline asm that can trap while zvk_tvec is installed must clobber both.
-//  It is installed ONLY around the SEW matrix (below) -- the positive smoke tests
+//  It is installed ONLY around these cases (below) -- the positive smoke tests
 //  run before it, so an unexpected trap there fails cleanly instead of being
 //  silently skipped + resumed mid-asm.
 volatile uint64_t g_mcause; volatile uint32_t g_traps;
@@ -359,6 +359,28 @@ int main(void)
     SEW_CASE("vsha2ms.vv @e32 -> ok",          "e32", "0xb621a0f7", 0);
     SEW_CASE("vsha2ms.vv @e64 -> ok (Zvknhb)", "e64", "0xb621a0f7", 0);
     #undef SEW_CASE
+
+    //  ==== LMUL legality: LMUL*VLEN < EGW is illegal even at vl=0. EGW is 256
+    //  for SM3 and for SHA-2 at e64, otherwise 128.
+    sio_puts("[ZVK LMUL legality]\n");
+    #define LMUL_CASE(nm, vt, avl, word, exp) do { uint32_t _t = g_traps; \
+        asm volatile("vsetivli x0," avl "," vt ",tu,mu\n .word " word "\n" \
+            ::: "t0", "t1", "memory"); \
+        check_trap(nm, (int)(g_traps - _t), exp); } while (0)
+    LMUL_CASE("vsm3me.vv  @e32,mf2 vl=4 -> trap", "e32,mf2", "4", "0x8221a0f7", 1);
+    LMUL_CASE("vsm3me.vv  @e32,mf2 vl=0 -> trap", "e32,mf2", "0", "0x8221a0f7", 1);
+    LMUL_CASE("vsm3me.vv  @e32,m1  vl=8 -> ok",   "e32,m1",  "8", "0x8221a0f7", 0);
+    LMUL_CASE("vsm3me.vv  @e32,m1  vl=0 -> ok",   "e32,m1",  "0", "0x8221a0f7", 0);
+    LMUL_CASE("vsm3c.vi   @e32,mf2 vl=4 -> trap", "e32,mf2", "4", "0xae2020f7", 1);
+    LMUL_CASE("vsm3c.vi   @e32,mf2 vl=0 -> trap", "e32,mf2", "0", "0xae2020f7", 1);
+    LMUL_CASE("vsm3c.vi   @e32,m1  vl=0 -> ok",   "e32,m1",  "0", "0xae2020f7", 0);
+    LMUL_CASE("vsha2ms.vv @e64,mf2 vl=0 -> trap", "e64,mf2", "0", "0xb621a0f7", 1);
+    LMUL_CASE("vsha2ms.vv @e64,m1  vl=0 -> ok",   "e64,m1",  "0", "0xb621a0f7", 0);
+    LMUL_CASE("vsha2ms.vv @e32,mf2 vl=4 -> ok",   "e32,mf2", "4", "0xb621a0f7", 0);
+    LMUL_CASE("vaesem.vv  @e32,mf4 vl=0 -> trap", "e32,mf4", "0", "0xa22120f7", 1);
+    LMUL_CASE("vaesem.vv  @e32,mf2 vl=4 -> ok",   "e32,mf2", "4", "0xa22120f7", 0);
+    LMUL_CASE("vaesem.vv  @e32,mf2 vl=0 -> ok",   "e32,mf2", "0", "0xa22120f7", 0);
+    #undef LMUL_CASE
 
     return fails ? 1 : 0;
 }

@@ -23,7 +23,8 @@ encoding summary below is the maintained source.
 `Zvknha` and `Zvknhb` share the same instruction encodings; the active SEW
 selects SHA-256 vs SHA-512 behavior. Decode therefore enables the SHA-2 words
 under `KARU_EN_ZVKNHA`, and `karu64` traps SHA-2 at `SEW=64` unless
-`KARU_EN_ZVKNHB` is also present.
+`KARU_EN_ZVKNHB` is also present. `karu64` also traps every instruction of this
+unit if `LMUL*VLEN` is smaller than its EGW, even at `vl=0`.
 
 This is the "independent crypto unit outside the 64-bit lanes" from the long-term
 plan: Zvk operates on 128-/256-bit *element groups* (EGW), which a 64-bit
