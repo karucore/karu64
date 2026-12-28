@@ -2326,9 +2326,23 @@ module karu64 #(
         ((v_vtype[5:3] == 3'd2) ? 1'b0 :                            //  e32: always legal
          (v_vtype[5:3] == 3'd3) ? !(ex_vcrypto_is_sha2 && vcrypto_sha2_e64_ok) :    //  e64: SHA-2 + Zvknhb only
          1'b1);
+    //  LMUL legality (vector-crypto.adoc): LMUL*VLEN < EGW is illegal even at
+    //  vl=0, as for vkeccak.vi below. EGW is 256 for SM3 and for SHA-2 at e64,
+    //  otherwise 128.
+    wire vcrypto_egw256;
+    assign vcrypto_egw256 = (ex_sub == `VCRYPTO_SM3C || ex_sub == `VCRYPTO_SM3ME ||
+                             (ex_vcrypto_is_sha2 && v_vtype[5:3] == 3'd3));
+    wire [2:0] vcrypto_lg_lmul8;                                //  log2(8*LMUL)
+    assign vcrypto_lg_lmul8 = v_vtype[2:0] + 3'd3;
+    wire vcrypto_lmul_illegal;
+    assign vcrypto_lmul_illegal =
+        (ex_unit == `UNIT_VCRYPTO) &&
+        ((`KARU_VLENB << vcrypto_lg_lmul8) < (vcrypto_egw256 ? 256 : 128));
 `else
     wire vcrypto_sew_illegal;
     assign vcrypto_sew_illegal = 1'b0;
+    wire vcrypto_lmul_illegal;
+    assign vcrypto_lmul_illegal = 1'b0;
 `endif
 `ifdef KARU_EN_KECCAK
     //  Zvknhk vkeccak.vi (riscv-pqc zvknhk.adoc, element-group form: EGS=32,
@@ -2380,17 +2394,20 @@ module karu64 #(
     wire v_fpsew_trap;
     assign v_fpsew_trap = issuing && v_fpsew_ill && !vs_off_ill;
     wire issue_vcrypto_trap;
-    assign issue_vcrypto_trap = issuing && (vcrypto_sew_illegal || vkeccak_resv_illegal) &&
+    assign issue_vcrypto_trap = issuing && (vcrypto_sew_illegal || vcrypto_lmul_illegal ||
+                                            vkeccak_resv_illegal) &&
                                 !v_vstart_ill && !v_resv_ill && !vs_off_ill;
     assign issue_vkeccak_mode = issuing && ex_unit == `UNIT_VKECCAK &&
                                 !vkeccak_resv_illegal && !v_vstart_ill && !vs_off_ill;
     assign issue_vcrypto_mode = issuing && ex_unit == `UNIT_VCRYPTO &&
-                              !vcrypto_sew_illegal && !v_vstart_ill && !vs_off_ill;
+                              !vcrypto_sew_illegal && !vcrypto_lmul_illegal &&
+                              !v_vstart_ill && !vs_off_ill;
     wire issue_varith;
     assign issue_varith = issuing && !v_vstart_ill && !v_resv_ill && !fsvs_ill && !v_fpsew_ill &&
                                      (ex_unit == `UNIT_VARITH || ex_unit == `UNIT_VFPU
                                      || (ex_unit == `UNIT_VKECCAK && !vkeccak_resv_illegal) ||
-                                     (ex_unit == `UNIT_VCRYPTO && !vcrypto_sew_illegal));
+                                     (ex_unit == `UNIT_VCRYPTO && !vcrypto_sew_illegal &&
+                                      !vcrypto_lmul_illegal));
     wire issue_vlsu;
     assign issue_vlsu = issuing && ex_unit == `UNIT_VLSU && !v_resv_ill && !vs_off_ill;
 `ifdef KARU_DBG_TRIGGERS
